@@ -1,0 +1,154 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:my_arc/models/task_item.dart';
+import 'package:my_arc/services/nlp_parser.dart';
+import 'package:my_arc/services/sync_engine.dart';
+import 'package:my_arc/services/time_format.dart';
+import 'package:my_arc/services/vault_crypto.dart';
+
+void main() {
+  group('NlpTaskParser', () {
+    final refNow = DateTime(2026, 12, 23, 10, 0);
+
+    test('parses natural date, time, project, and highlight', () {
+      final parsed = NlpTaskParser.parse(
+        'Read Quran tomorrow at 6:30am #deen !',
+        referenceNow: refNow,
+      );
+      expect(parsed.cleanTitle, 'Read Quran');
+      expect(parsed.dueDate, DateTime(2026, 12, 24));
+      expect(parsed.dueTimeMinutes, 6 * 60 + 30);
+      expect(parsed.project, 'deen');
+      expect(parsed.isHighlight, isTrue);
+    });
+
+    test('parses calendar event time range, @location, and suggests event', () {
+      final parsed = NlpTaskParser.parse(
+        'PDC Class 2pm-3pm @Classroom 3 #study',
+        referenceNow: refNow,
+      );
+      expect(parsed.cleanTitle, 'PDC Class');
+      expect(parsed.dueTimeMinutes, 14 * 60);
+      expect(parsed.endTimeMinutes, 15 * 60);
+      expect(parsed.location, 'Classroom 3');
+      expect(parsed.project, 'study');
+      expect(parsed.suggestsEvent, isTrue);
+    });
+
+    test('extracts inline URL links into quick-open attachments', () {
+      final parsed = NlpTaskParser.parse(
+        'Order mouse https://example.com/mouse tomorrow #personal',
+        referenceNow: refNow,
+      );
+      expect(parsed.cleanTitle, 'Order mouse');
+      expect(parsed.extractedLinks.length, 1);
+      expect(parsed.extractedLinks.first.uri, 'https://example.com/mouse');
+      expect(parsed.project, 'personal');
+    });
+
+    test('parses daily recurrence and 24-hour time', () {
+      final parsed = NlpTaskParser.parse(
+        'Tidy desk every day 18:15 #home',
+        referenceNow: refNow,
+      );
+      expect(parsed.cleanTitle, 'Tidy desk');
+      expect(parsed.recurrence, TaskRecurrence.daily);
+      expect(parsed.dueTimeMinutes, 18 * 60 + 15);
+      expect(parsed.project, 'home');
+    });
+  });
+
+  group('ArcTimeFormat', () {
+    test('formats 24-hour strings to 12-hour AM/PM', () {
+      expect(ArcTimeFormat.fromHHmm('05:30'), '5:30 AM');
+      expect(ArcTimeFormat.fromHHmm('13:00'), '1:00 PM');
+      expect(ArcTimeFormat.fromHHmm('16:15'), '4:15 PM');
+      expect(ArcTimeFormat.fromHHmm('00:05'), '12:05 AM');
+    });
+  });
+
+  group('VaultCrypto (AES-256-GCM)', () {
+    test('encrypts and decrypts journal entries via passphrase and recovery key', () async {
+      final setup = await VaultCrypto.createVault('my-secret-passphrase');
+      expect(setup.recoveryKeyDisplay.startsWith('ARC-'), isTrue);
+
+      final encrypted = await VaultCrypto.encryptText(
+        'Private reflection — Alhamdulillah!',
+        setup.vaultKey,
+      );
+      expect(encrypted.ciphertextB64.contains('Alhamdulillah'), isFalse);
+
+      // Unlock with passphrase
+      final keyFromPass = await VaultCrypto.unlockVault(setup.config, 'my-secret-passphrase');
+      expect(keyFromPass, isNotNull);
+      final clear1 = await VaultCrypto.decryptText(encrypted, keyFromPass!);
+      expect(clear1, 'Private reflection — Alhamdulillah!');
+
+      // Unlock with Recovery Key
+      final keyFromRec = await VaultCrypto.unlockVault(setup.config, setup.recoveryKeyDisplay);
+      expect(keyFromRec, isNotNull);
+      final clear2 = await VaultCrypto.decryptText(encrypted, keyFromRec!);
+      expect(clear2, 'Private reflection — Alhamdulillah!');
+
+      // Reject wrong passphrase
+      final wrong = await VaultCrypto.unlockVault(setup.config, 'wrong-password');
+      expect(wrong, isNull);
+    });
+  });
+
+  group('SyncEngine (Conflict-Free Merge)', () {
+    test('merges offline edits from Android and Fedora by newer updatedAt', () {
+      final local = [
+        {'id': 't1', 'title': 'Old title', 'updatedAt': '2026-12-23T08:00:00Z'},
+        {'id': 't2', 'title': 'Fedora task', 'updatedAt': '2026-12-23T09:00:00Z'},
+      ];
+      final remote = [
+        {'id': 't1', 'title': 'Updated on Android', 'updatedAt': '2026-12-23T10:00:00Z'},
+        {'id': 't3', 'title': 'Android task', 'updatedAt': '2026-12-23T09:30:00Z'},
+      ];
+      final merged = SyncEngine.mergeById(local, remote);
+      expect(merged.length, 3);
+      final t1 = merged.firstWhere((e) => e['id'] == 't1');
+      expect(t1['title'], 'Updated on Android');
+    });
+
+    test('preserves uploaded PDF/PPT bytes and encrypted voice audio bytes across backup/restore', () {
+      final local = {
+        'tasks': [
+          {
+            'id': 'pdf_task',
+            'title': 'Study slides',
+            'attachments': [
+              {
+                'id': 'a1',
+                'label': 'Lecture.pptx',
+                'uri': 'Lecture.pptx',
+                'type': 'file',
+                'bytesBase64': 'UEsDBBQAAAAI',
+              }
+            ],
+            'updatedAt': '2026-12-23T10:00:00Z',
+          }
+        ],
+        'encryptedJournal': [
+          {
+            'id': 'j1',
+            'dateKey': '2026-12-23',
+            'ciphertextB64': 'encrypted_voice_and_text_blob',
+            'nonceB64': 'abc',
+            'macB64': 'def',
+            'createdAt': '2026-12-23T10:00:00Z',
+            'updatedAt': '2026-12-23T10:00:00Z',
+          }
+        ],
+      };
+      // Simulate fresh reinstall (empty local) restoring from remote backup
+      final restored = SyncEngine.mergeSnapshots({'tasks': [], 'encryptedJournal': []}, local);
+      final restoredTasks = restored['tasks'] as List;
+      expect(restoredTasks.length, 1);
+      expect(restoredTasks.first['attachments'].first['bytesBase64'], 'UEsDBBQAAAAI');
+      final restoredJournal = restored['encryptedJournal'] as List;
+      expect(restoredJournal.length, 1);
+      expect(restoredJournal.first['ciphertextB64'], 'encrypted_voice_and_text_blob');
+    });
+  });
+}

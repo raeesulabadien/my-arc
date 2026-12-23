@@ -1,0 +1,203 @@
+import 'attachment_item.dart';
+
+/// Recurrence options for tasks and calendar events.
+enum TaskRecurrence { none, daily, weekdays, weekly, monthly }
+
+/// Sync-ready local-first task model.
+/// Supports meaningful project tagging, notes, clickable links, and quick-open file attachments (PDF, PSD, etc.).
+class TaskItem {
+  final String id;
+  final String title;
+  final String notes;
+  final DateTime? dueDate; // Local calendar date (year, month, day)
+  final int? dueTimeMinutes; // Minutes since midnight (0..1439)
+  final TaskRecurrence recurrence;
+  final String project; // personal, study, work, home, social, deen
+  final List<AttachmentItem> attachments;
+  final bool isHighlight;
+  final bool isCompleted;
+  final DateTime? completedAt;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  const TaskItem({
+    required this.id,
+    required this.title,
+    this.notes = '',
+    this.dueDate,
+    this.dueTimeMinutes,
+    this.recurrence = TaskRecurrence.none,
+    this.project = 'personal',
+    this.attachments = const [],
+    this.isHighlight = false,
+    this.isCompleted = false,
+    this.completedAt,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  bool get isDeleted => deletedAt != null;
+
+  bool isDueOn(DateTime day) {
+    if (dueDate == null) return false;
+    return dueDate!.year == day.year &&
+        dueDate!.month == day.month &&
+        dueDate!.day == day.day;
+  }
+
+  bool isBeforeDay(DateTime day) {
+    if (dueDate == null) return false;
+    final d = DateTime(dueDate!.year, dueDate!.month, dueDate!.day);
+    final target = DateTime(day.year, day.month, day.day);
+    return d.isBefore(target);
+  }
+
+  String? get formattedTime {
+    if (dueTimeMinutes == null) return null;
+    final h24 = dueTimeMinutes! ~/ 60;
+    final m = dueTimeMinutes! % 60;
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    final h12 = h24 % 12 == 0 ? 12 : h24 % 12;
+    final minStr = m.toString().padLeft(2, '0');
+    return '$h12:$minStr $period';
+  }
+
+  String get recurrenceLabel {
+    switch (recurrence) {
+      case TaskRecurrence.daily:
+        return 'Daily';
+      case TaskRecurrence.weekdays:
+        return 'Weekdays';
+      case TaskRecurrence.weekly:
+        return 'Weekly';
+      case TaskRecurrence.monthly:
+        return 'Monthly';
+      case TaskRecurrence.none:
+        return '';
+    }
+  }
+
+  DateTime? nextRecurringDueDate() {
+    if (recurrence == TaskRecurrence.none) return null;
+    final base = dueDate ?? DateTime.now();
+    final d = DateTime(base.year, base.month, base.day);
+    switch (recurrence) {
+      case TaskRecurrence.daily:
+        return d.add(const Duration(days: 1));
+      case TaskRecurrence.weekdays:
+        var next = d.add(const Duration(days: 1));
+        while (next.weekday == DateTime.saturday || next.weekday == DateTime.sunday) {
+          next = next.add(const Duration(days: 1));
+        }
+        return next;
+      case TaskRecurrence.weekly:
+        return d.add(const Duration(days: 7));
+      case TaskRecurrence.monthly:
+        return DateTime(d.year, d.month + 1, d.day);
+      case TaskRecurrence.none:
+        return null;
+    }
+  }
+
+  TaskItem copyWith({
+    String? id,
+    String? title,
+    String? notes,
+    DateTime? dueDate,
+    bool clearDueDate = false,
+    int? dueTimeMinutes,
+    bool clearDueTime = false,
+    TaskRecurrence? recurrence,
+    String? project,
+    List<AttachmentItem>? attachments,
+    bool? isHighlight,
+    bool? isCompleted,
+    DateTime? completedAt,
+    bool clearCompletedAt = false,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    DateTime? deletedAt,
+  }) {
+    return TaskItem(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      notes: notes ?? this.notes,
+      dueDate: clearDueDate ? null : (dueDate ?? this.dueDate),
+      dueTimeMinutes: clearDueTime ? null : (dueTimeMinutes ?? this.dueTimeMinutes),
+      recurrence: recurrence ?? this.recurrence,
+      project: project ?? this.project,
+      attachments: attachments ?? this.attachments,
+      isHighlight: isHighlight ?? this.isHighlight,
+      isCompleted: isCompleted ?? this.isCompleted,
+      completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? DateTime.now().toUtc(),
+      deletedAt: deletedAt ?? this.deletedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'title': title,
+      'notes': notes,
+      'dueDate': dueDate != null
+          ? '${dueDate!.year.toString().padLeft(4, '0')}-${dueDate!.month.toString().padLeft(2, '0')}-${dueDate!.day.toString().padLeft(2, '0')}'
+          : null,
+      'dueTimeMinutes': dueTimeMinutes,
+      'recurrence': recurrence.name,
+      'project': project,
+      'attachments': attachments.map((a) => a.toJson()).toList(),
+      'isHighlight': isHighlight,
+      'isCompleted': isCompleted,
+      'completedAt': completedAt?.toUtc().toIso8601String(),
+      'createdAt': createdAt.toUtc().toIso8601String(),
+      'updatedAt': updatedAt.toUtc().toIso8601String(),
+      'deletedAt': deletedAt?.toUtc().toIso8601String(),
+    };
+  }
+
+  factory TaskItem.fromJson(Map<String, dynamic> json) {
+    DateTime? parsedDue;
+    if (json['dueDate'] is String) {
+      final parts = (json['dueDate'] as String).split('-');
+      if (parts.length == 3) {
+        parsedDue = DateTime(
+          int.parse(parts[0]),
+          int.parse(parts[1]),
+          int.parse(parts[2]),
+        );
+      }
+    }
+    final recName = json['recurrence'] as String? ?? 'none';
+    final rec = TaskRecurrence.values.firstWhere(
+      (e) => e.name == recName,
+      orElse: () => TaskRecurrence.none,
+    );
+    final rawAtt = json['attachments'] as List<dynamic>? ?? const [];
+    return TaskItem(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      notes: json['notes'] as String? ?? '',
+      dueDate: parsedDue,
+      dueTimeMinutes: json['dueTimeMinutes'] as int?,
+      recurrence: rec,
+      project: (json['project'] ?? json['category']) as String? ?? 'personal',
+      attachments: rawAtt
+          .map((e) => AttachmentItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      isHighlight: json['isHighlight'] as bool? ?? false,
+      isCompleted: json['isCompleted'] as bool? ?? false,
+      completedAt: json['completedAt'] != null
+          ? DateTime.parse(json['completedAt'] as String)
+          : null,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      updatedAt: DateTime.parse(json['updatedAt'] as String),
+      deletedAt: json['deletedAt'] != null
+          ? DateTime.parse(json['deletedAt'] as String)
+          : null,
+    );
+  }
+}

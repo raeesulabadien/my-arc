@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=My Arc
+Comment=Minimal, offline-first personal productivity app
+Exec=my_arc
+Icon=my_arc
+Terminal=false
+Type=Application
+Categories=Utility;Office;Calendar;
+StartupWMClass=my_arc

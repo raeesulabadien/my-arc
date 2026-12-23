@@ -1,0 +1,1259 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
+import '../models/attachment_item.dart';
+import '../models/calendar_event.dart';
+import '../models/focus_session.dart';
+import '../models/habit_models.dart';
+import '../models/journal_models.dart';
+import '../models/project_tag.dart';
+import '../models/task_item.dart';
+import '../services/local_store.dart';
+import '../services/nlp_parser.dart';
+import '../services/sound_service.dart';
+import '../services/sync_engine.dart';
+import '../services/vault_crypto.dart';
+import '../services/widget_sync_service.dart';
+
+class AppState extends ChangeNotifier {
+  final LocalStore _store;
+  final _uuid = const Uuid();
+
+  List<TaskItem> _tasks = [];
+  List<CalendarEvent> _events = [];
+  List<FocusSession> _focusSessions = [];
+  List<ProjectTag> _projects = [];
+  List<HabitItem> _habits = [];
+  List<HabitLog> _habitLogs = [];
+  Map<String, String> _prayerTimes = {};
+  Map<String, Map<String, String>> _prayerLogs = {};
+
+  // Phase 3: Encrypted Journal Vault (plaintext ONLY in RAM while unlocked)
+  VaultConfig? _vaultConfig;
+  List<EncryptedJournalRecord> _journalRecords = [];
+  SecretKey? _unlockedVaultKey;
+  List<JournalEntry> _unlockedJournalEntries = [];
+
+  ThemeMode _themeMode = ThemeMode.dark;
+  bool _soundEnabled = true;
+  bool _batterySavingMode = false;
+  String _userName = 'Raees';
+  String _userEmail = '';
+  String _userPhotoUrl = '';
+  String? _selectedProjectFilter;
+  DateTime? _lastSyncedAt;
+  bool _isSyncing = false;
+  bool _miniWidgetMode = false;
+
+  // Timestamp-based Focus Timer (isolated ValueNotifier tick so other screens never rebuild every second!)
+  Timer? _ticker;
+  final ValueNotifier<int> focusTick = ValueNotifier<int>(0);
+  DateTime? _focusStartedAt;
+  DateTime? _focusEndTime;
+  Duration? _pausedRemaining;
+  int _plannedDurationSeconds = 5 * 60;
+  int _customFocusMinutes = 15;
+  FocusMode _activeFocusMode = FocusMode.fiveMin;
+  String? _activeFocusTaskId;
+  String _activeFocusTitle = '5-Minute Momentum Start';
+  FocusSession? _recentlyCompletedSession;
+
+  // 0: Today, 1: Habits, 2: Calendar, 3: Focus, 4: Journal, 5: Settings
+  int _selectedTab = 0;
+
+  AppState(this._store);
+
+  Future<void> init() async {
+    await _store.init();
+    _tasks = _store.loadTasks();
+    _events = _store.loadEvents();
+    _focusSessions = _store.loadFocusSessions();
+    _projects = _store.loadProjects();
+    _habits = _store.loadHabits();
+    _habitLogs = _store.loadHabitLogs();
+    _prayerTimes = _store.loadPrayerTimes();
+    _prayerLogs = _store.loadPrayerLogs();
+    _vaultConfig = _store.loadVaultConfig();
+    _journalRecords = _store.loadJournalRecords();
+    _themeMode = _store.loadThemeMode() == 'light' ? ThemeMode.light : ThemeMode.dark;
+    _soundEnabled = _store.loadSoundEnabled();
+    _batterySavingMode = _store.loadBatterySaving();
+    SoundService.enabled = _soundEnabled;
+
+    final profile = _store.loadProfile();
+    _userName = profile['name']?.isNotEmpty == true ? profile['name']! : 'Raees';
+    _userEmail = profile['email'] ?? '';
+    _userPhotoUrl = profile['photoUrl'] ?? '';
+
+    if (_tasks.isEmpty) _seedStarterTasks();
+    if (_events.isEmpty) _seedStarterEvents();
+    if (_habits.isEmpty) _seedStarterHabits();
+    notifyListeners();
+  }
+
+  void _seedStarterTasks() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final utc = now.toUtc();
+    _tasks = [
+      TaskItem(
+        id: _uuid.v4(),
+        title: 'Recite Quran — Rubah (¼ Para)',
+        dueDate: today,
+        dueTimeMinutes: 6 * 60 + 30,
+        recurrence: TaskRecurrence.daily,
+        project: 'deen',
+        isHighlight: true,
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+      TaskItem(
+        id: _uuid.v4(),
+        title: 'Read 15 pages of current book',
+        dueDate: today,
+        dueTimeMinutes: 20 * 60,
+        project: 'personal',
+        isHighlight: true,
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+      TaskItem(
+        id: _uuid.v4(),
+        title: 'Review PDC lecture notes & slides',
+        dueDate: today,
+        project: 'study',
+        attachments: const [
+          AttachmentItem(
+            id: 'att_demo_pdf',
+            label: 'PDC_Lecture_03.pdf',
+            uri: '/Documents/PDC/PDC_Lecture_03.pdf',
+            type: AttachmentType.file,
+          ),
+        ],
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+    ];
+    _store.saveTasks(_tasks);
+  }
+
+  void _seedStarterEvents() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final utc = now.toUtc();
+    _events = [
+      CalendarEvent(
+        id: _uuid.v4(),
+        title: 'PDC Class',
+        date: today,
+        startTimeMinutes: 14 * 60,
+        endTimeMinutes: 15 * 60,
+        location: 'Classroom 3',
+        notes: 'Parallel & Distributed Computing — bring lab sheet',
+        project: 'study',
+        recurrence: TaskRecurrence.weekly,
+        attachments: const [
+          AttachmentItem(
+            id: 'att_demo_link',
+            label: 'Course Portal',
+            uri: 'https://classroom.google.com',
+            type: AttachmentType.link,
+          ),
+        ],
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+    ];
+    _store.saveEvents(_events);
+  }
+
+  void _seedStarterHabits() {
+    final utc = DateTime.now().toUtc();
+    _habits = [
+      HabitItem(
+        id: 'habit_quran',
+        name: 'Quran Recitation',
+        type: HabitType.quranPara,
+        unit: 'Para',
+        dailyGoal: 0.5,
+        colorValue: 0xFF10B981,
+        subtitle: 'Khatm Goal — 30 Paras',
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+      HabitItem(
+        id: 'habit_books',
+        name: 'Book Reading',
+        type: HabitType.bookPages,
+        unit: 'pages',
+        dailyGoal: 15,
+        colorValue: 0xFF0EA5E9,
+        subtitle: 'Feel-Good Productivity',
+        totalBookPages: 300,
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+      HabitItem(
+        id: 'habit_exercise',
+        name: 'Exercise',
+        type: HabitType.exercise,
+        unit: 'min',
+        dailyGoal: 30,
+        colorValue: 0xFFF43F5E,
+        subtitle: 'Move daily',
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+    ];
+    _store.saveHabits(_habits);
+  }
+
+  static String dateKey(DateTime day) =>
+      '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
+  DateTime get _todayDate {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  // --- Getters ---
+
+  ThemeMode get themeMode => _themeMode;
+  bool get soundEnabled => _soundEnabled;
+  bool get batterySavingMode => _batterySavingMode;
+  int get customFocusMinutes => _customFocusMinutes;
+  Duration animDuration(Duration normal) =>
+      _batterySavingMode ? Duration.zero : normal;
+  String get userName => _userName;
+  String get userEmail => _userEmail;
+  String get userPhotoUrl => _userPhotoUrl;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+  bool get isSyncing => _isSyncing;
+  bool get miniWidgetMode => _miniWidgetMode;
+
+  void toggleMiniWidgetMode() {
+    _miniWidgetMode = !_miniWidgetMode;
+    notifyListeners();
+  }
+
+  void _pushWidgetSnapshot() {
+    final today = _todayDate;
+    final top = todayHighlights.isNotEmpty
+        ? todayHighlights.first.title
+        : (todayTasks.where((t) => !t.isCompleted).isNotEmpty
+            ? todayTasks.where((t) => !t.isCompleted).first.title
+            : '');
+    WidgetSyncService.updateHomeWidget(
+      arcPercent: (todayArcProgress * 100).round().clamp(0, 100),
+      prayersDone: prayedCountFor(today),
+      tasksDone: completedToday.length,
+      topHighlight: top,
+    );
+  }
+  int get selectedTab => _selectedTab;
+  String? get selectedProjectFilter => _selectedProjectFilter;
+  List<ProjectTag> get projects => List.unmodifiable(_projects);
+  List<HabitItem> get activeHabits => _habits.where((h) => !h.isDeleted).toList();
+  Map<String, String> get prayerTimes => Map.unmodifiable(_prayerTimes);
+  List<FocusSession> get focusSessions => List.unmodifiable(_focusSessions);
+
+  // Encrypted Journal Vault getters
+  bool get isVaultConfigured => _vaultConfig != null;
+  bool get isVaultUnlocked => _unlockedVaultKey != null;
+  int get encryptedJournalCount =>
+      _journalRecords.where((r) => !r.isDeleted).length;
+
+  /// Returns true if an encrypted journal entry exists on [day] (no private content exposed).
+  bool hasJournalEntryOnDay(DateTime day) {
+    final key = dateKey(day);
+    return _journalRecords.any((r) => !r.isDeleted && r.dateKey == key);
+  }
+  List<JournalEntry> get unlockedJournalEntries =>
+      List.unmodifiable(_unlockedJournalEntries);
+
+  Color projectColor(String projectId) {
+    final match = _projects.where((p) => p.id.toLowerCase() == projectId.toLowerCase());
+    if (match.isNotEmpty) return match.first.color;
+    return const Color(0xFFF59E0B);
+  }
+
+  String projectLabel(String projectId) {
+    final match = _projects.where((p) => p.id.toLowerCase() == projectId.toLowerCase());
+    if (match.isNotEmpty) return match.first.name;
+    if (projectId.isEmpty) return 'Personal';
+    return projectId[0].toUpperCase() + projectId.substring(1);
+  }
+
+  List<TaskItem> get activeTasks => _tasks.where((t) => !t.isDeleted).toList();
+  List<CalendarEvent> get activeEvents => _events.where((e) => !e.isDeleted).toList();
+
+  bool _matchesProject(String project) {
+    if (_selectedProjectFilter == null) return true;
+    return project.toLowerCase() == _selectedProjectFilter!.toLowerCase();
+  }
+
+  List<CalendarEvent> get todayEvents => eventsForDay(_todayDate);
+
+  List<CalendarEvent> eventsForDay(DateTime day, {bool applyFilter = true}) {
+    final list = activeEvents
+        .where((e) => e.occursOn(day) && (!applyFilter || _matchesProject(e.project)))
+        .toList();
+    list.sort((a, b) => a.startTimeMinutes.compareTo(b.startTimeMinutes));
+    return list;
+  }
+
+  List<TaskItem> get todayHighlights {
+    final today = _todayDate;
+    return activeTasks
+        .where((t) =>
+            t.isHighlight &&
+            !t.isCompleted &&
+            _matchesProject(t.project) &&
+            (t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today)))
+        .toList();
+  }
+
+  List<TaskItem> get todayTasks {
+    final today = _todayDate;
+    final list = activeTasks.where((t) {
+      if (!_matchesProject(t.project)) return false;
+      if (t.isHighlight && !t.isCompleted) return false;
+      if (t.isCompleted) {
+        if (t.completedAt == null) return false;
+        final c = t.completedAt!.toLocal();
+        return c.year == today.year && c.month == today.month && c.day == today.day;
+      }
+      return t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today);
+    }).toList();
+
+    list.sort((a, b) {
+      if (a.isCompleted != b.isCompleted) return a.isCompleted ? 1 : -1;
+      final aTime = a.dueTimeMinutes ?? 9999;
+      final bTime = b.dueTimeMinutes ?? 9999;
+      return aTime.compareTo(bTime);
+    });
+    return list;
+  }
+
+  List<TaskItem> get upcomingTasks {
+    final today = _todayDate;
+    final list = activeTasks.where((t) {
+      if (!_matchesProject(t.project) || t.isCompleted || t.dueDate == null) return false;
+      final d = DateTime(t.dueDate!.year, t.dueDate!.month, t.dueDate!.day);
+      return d.isAfter(today);
+    }).toList();
+    list.sort((a, b) => a.dueDate!.compareTo(b.dueDate!));
+    return list;
+  }
+
+  List<TaskItem> get allFilteredTasks {
+    final list = activeTasks.where((t) => _matchesProject(t.project)).toList();
+    list.sort((a, b) {
+      if (a.isCompleted != b.isCompleted) return a.isCompleted ? 1 : -1;
+      final ad = a.dueDate ?? DateTime(2099);
+      final bd = b.dueDate ?? DateTime(2099);
+      return ad.compareTo(bd);
+    });
+    return list;
+  }
+
+  List<TaskItem> get unfinishedTodayOrEarlier {
+    final today = _todayDate;
+    return activeTasks
+        .where((t) =>
+            !t.isCompleted &&
+            (t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today)))
+        .toList();
+  }
+
+  List<TaskItem> get completedToday {
+    final today = _todayDate;
+    return activeTasks.where((t) {
+      if (!t.isCompleted || t.completedAt == null) return false;
+      final c = t.completedAt!.toLocal();
+      return c.year == today.year && c.month == today.month && c.day == today.day;
+    }).toList();
+  }
+
+  List<TaskItem> tasksForDay(DateTime day, {bool applyFilter = true}) {
+    final list = activeTasks
+        .where((t) => t.isDueOn(day) && (!applyFilter || _matchesProject(t.project)))
+        .toList();
+    list.sort((a, b) {
+      if (a.isCompleted != b.isCompleted) return a.isCompleted ? 1 : -1;
+      final aTime = a.dueTimeMinutes ?? 9999;
+      final bTime = b.dueTimeMinutes ?? 9999;
+      return aTime.compareTo(bTime);
+    });
+    return list;
+  }
+
+  List<FocusSession> focusSessionsForDay(DateTime day) =>
+      _focusSessions.where((s) => s.isOnDay(day)).toList();
+
+  int get todayFocusMinutes {
+    final today = _todayDate;
+    final secs = _focusSessions
+        .where((s) => s.isOnDay(today))
+        .fold<int>(0, (sum, s) => sum + s.durationSeconds);
+    return (secs / 60).round();
+  }
+
+  /// Composite 0..1 momentum score strictly from TOTAL DAY stats (never affected by project filter).
+  double get todayArcProgress {
+    final today = _todayDate;
+    final prayerRatio = (prayedCountFor(today) / 5.0).clamp(0.0, 1.0);
+    final allTodayRelevant = activeTasks.where((t) {
+      if (t.isCompleted) {
+        if (t.completedAt == null) return false;
+        final c = t.completedAt!.toLocal();
+        return c.year == today.year && c.month == today.month && c.day == today.day;
+      }
+      return t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today);
+    }).toList();
+    final totalTodayTasks = allTodayRelevant.length;
+    final taskRatio = totalTodayTasks == 0
+        ? (completedToday.isNotEmpty ? 1.0 : 0.0)
+        : (completedToday.length / totalTodayTasks).clamp(0.0, 1.0);
+    final focusRatio = (todayFocusMinutes / 25.0).clamp(0.0, 1.0);
+    return (prayerRatio * 0.45) + (taskRatio * 0.40) + (focusRatio * 0.15);
+  }
+
+  /// Clears all completed tasks from the active list (soft-delete tombstone) with clear sound.
+  Future<int> clearCompletedTasks() async {
+    final nowUtc = DateTime.now().toUtc();
+    var cleared = 0;
+    for (var i = 0; i < _tasks.length; i++) {
+      if (!_tasks[i].isDeleted && _tasks[i].isCompleted) {
+        _tasks[i] = _tasks[i].copyWith(deletedAt: nowUtc);
+        cleared++;
+      }
+    }
+    if (cleared > 0) {
+      await _store.saveTasks(_tasks);
+      SoundService.playClear();
+      notifyListeners();
+    }
+    return cleared;
+  }
+
+  /// Full portable JSON snapshot of all local data (journal remains AES-256-GCM ciphertext).
+  Map<String, dynamic> buildSnapshotMap() => {
+        'app': 'My Arc',
+        'exportedAt': DateTime.now().toUtc().toIso8601String(),
+        'tasks': _tasks.map((t) => t.toJson()).toList(),
+        'events': _events.map((e) => e.toJson()).toList(),
+        'habits': _habits.map((h) => h.toJson()).toList(),
+        'habitLogs': _habitLogs.map((l) => l.toJson()).toList(),
+        'prayerTimes': _prayerTimes,
+        'prayerLogs': _prayerLogs,
+        'projects': _projects.map((p) => p.toJson()).toList(),
+        'focusSessions': _focusSessions.map((s) => s.toJson()).toList(),
+        'vaultConfig': _vaultConfig?.toJson(),
+        'encryptedJournal': _journalRecords.map((r) => r.toJson()).toList(),
+      };
+
+  String exportBackupJson() =>
+      const JsonEncoder.withIndent('  ').convert(buildSnapshotMap());
+
+  /// Imports and conflict-free merges a JSON backup snapshot into local storage.
+  Future<bool> importAndMergeBackupJson(String rawJson) async {
+    try {
+      final remote = jsonDecode(rawJson) as Map<String, dynamic>;
+      final merged = SyncEngine.mergeSnapshots(buildSnapshotMap(), remote);
+      await _applyMergedSnapshot(merged);
+      SoundService.playComplete();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Syncs with Google Drive (`drive.file` scope) + pulls Google Name & Profile Picture.
+  Future<String> syncWithGoogleDrive(String accessToken) async {
+    if (accessToken.trim().isEmpty) return 'Missing OAuth token';
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final profile = await SyncEngine.fetchGoogleProfile(accessToken.trim());
+      if (profile != null && profile['name']!.isNotEmpty) {
+        await updateProfile(
+          name: profile['name']!,
+          email: profile['email'],
+          photoUrl: profile['photoUrl'],
+        );
+      }
+
+      final remote = await SyncEngine.downloadDriveSnapshot(accessToken.trim());
+      final merged = remote != null
+          ? SyncEngine.mergeSnapshots(buildSnapshotMap(), remote)
+          : buildSnapshotMap();
+
+      await _applyMergedSnapshot(merged);
+      final uploaded = await SyncEngine.uploadDriveSnapshot(accessToken.trim(), merged);
+      if (uploaded) {
+        _lastSyncedAt = DateTime.now();
+        SoundService.playComplete();
+        return 'Synced cleanly with Google Drive';
+      }
+      return 'Could not upload to Google Drive (check token/scope)';
+    } catch (e) {
+      return 'Sync error: $e';
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyMergedSnapshot(Map<String, dynamic> merged) async {
+    _tasks = (merged['tasks'] as List<dynamic>? ?? const [])
+        .map((e) => TaskItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    _events = (merged['events'] as List<dynamic>? ?? const [])
+        .map((e) => CalendarEvent.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    _habits = (merged['habits'] as List<dynamic>? ?? const [])
+        .map((e) => HabitItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    _habitLogs = (merged['habitLogs'] as List<dynamic>? ?? const [])
+        .map((e) => HabitLog.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    _focusSessions = (merged['focusSessions'] as List<dynamic>? ?? const [])
+        .map((e) => FocusSession.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    _projects = (merged['projects'] as List<dynamic>? ?? const [])
+        .map((e) => ProjectTag.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    if (merged['prayerTimes'] is Map) {
+      _prayerTimes = (merged['prayerTimes'] as Map)
+          .map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    if (merged['prayerLogs'] is Map) {
+      _prayerLogs = (merged['prayerLogs'] as Map).map(
+        (day, m) => MapEntry(
+          day.toString(),
+          (m as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+        ),
+      );
+    }
+    if (merged['vaultConfig'] is Map) {
+      _vaultConfig = VaultConfig.fromJson(
+        Map<String, dynamic>.from(merged['vaultConfig'] as Map),
+      );
+      await _store.saveVaultConfig(_vaultConfig!);
+    }
+    _journalRecords = (merged['encryptedJournal'] as List<dynamic>? ?? const [])
+        .map((e) => EncryptedJournalRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+
+    await _store.saveTasks(_tasks);
+    await _store.saveEvents(_events);
+    await _store.saveHabits(_habits);
+    await _store.saveHabitLogs(_habitLogs);
+    await _store.saveFocusSessions(_focusSessions);
+    await _store.saveProjects(_projects);
+    await _store.savePrayerTimes(_prayerTimes);
+    await _store.savePrayerLogs(_prayerLogs);
+    await _store.saveJournalRecords(_journalRecords);
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
+  // --- Navigation, Settings, Profile & Projects ---
+
+  void setTab(int index) {
+    if (_selectedTab == index) return;
+    _selectedTab = index;
+    notifyListeners();
+  }
+
+  void setProjectFilter(String? project) {
+    _selectedProjectFilter = _selectedProjectFilter == project ? null : project;
+    notifyListeners();
+  }
+
+  Future<void> addProject(String name, int colorValue) async {
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    final id = clean.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    if (_projects.any((p) => p.id == id)) return;
+    _projects.add(ProjectTag(id: id, name: clean, colorValue: colorValue));
+    await _store.saveProjects(_projects);
+    SoundService.playCreate();
+    notifyListeners();
+  }
+
+  Future<void> deleteProject(String id) async {
+    _projects.removeWhere((p) => p.id == id);
+    if (_selectedProjectFilter == id) _selectedProjectFilter = null;
+    await _store.saveProjects(_projects);
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    await _store.saveThemeMode(mode == ThemeMode.light ? 'light' : 'dark');
+    notifyListeners();
+  }
+
+  Future<void> toggleThemeMode() async {
+    await setThemeMode(_themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
+  }
+
+  Future<void> setSoundEnabled(bool value) async {
+    _soundEnabled = value;
+    SoundService.enabled = value;
+    await _store.saveSoundEnabled(value);
+    if (value) SoundService.playCreate();
+    notifyListeners();
+  }
+
+  Future<void> setBatterySavingMode(bool value) async {
+    _batterySavingMode = value;
+    await _store.saveBatterySaving(value);
+    notifyListeners();
+  }
+
+  Future<void> updateProfile({
+    required String name,
+    String? email,
+    String? photoUrl,
+  }) async {
+    _userName = name.trim().isNotEmpty ? name.trim() : _userName;
+    if (email != null) _userEmail = email.trim();
+    if (photoUrl != null) _userPhotoUrl = photoUrl.trim();
+    await _store.saveProfile({
+      'name': _userName,
+      'email': _userEmail,
+      'photoUrl': _userPhotoUrl,
+    });
+    notifyListeners();
+  }
+
+  // --- Phase 2: Namaz & Habit Tracking ---
+
+  PrayerStatus prayerStatusFor(DateTime day, String prayerName) {
+    final raw = _prayerLogs[dateKey(day)]?[prayerName];
+    if (raw == null) return PrayerStatus.none;
+    return PrayerStatus.values.firstWhere(
+      (s) => s.name == raw,
+      orElse: () => PrayerStatus.none,
+    );
+  }
+
+  int prayedCountFor(DateTime day) {
+    return _prayerTimes.keys
+        .where((p) => prayerStatusFor(day, p).isCompleted)
+        .length;
+  }
+
+  Future<void> setPrayerStatus(DateTime day, String prayerName, PrayerStatus status) async {
+    final key = dateKey(day);
+    _prayerLogs.putIfAbsent(key, () => {});
+    _prayerLogs[key]![prayerName] = status.name;
+    await _store.savePrayerLogs(_prayerLogs);
+    if (status.isCompleted) SoundService.playComplete();
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
+  Future<void> cyclePrayerStatus(DateTime day, String prayerName) async {
+    final current = prayerStatusFor(day, prayerName);
+    const order = [
+      PrayerStatus.none,
+      PrayerStatus.onTime,
+      PrayerStatus.jamaah,
+      PrayerStatus.qaza,
+      PrayerStatus.missed,
+    ];
+    final next = order[(order.indexOf(current) + 1) % order.length];
+    await setPrayerStatus(day, prayerName, next);
+  }
+
+  Future<void> updatePrayerTime(String prayerName, String hhMm) async {
+    _prayerTimes[prayerName] = hhMm;
+    await _store.savePrayerTimes(_prayerTimes);
+    notifyListeners();
+  }
+
+  double habitTotalForDay(String habitId, DateTime day) {
+    final key = dateKey(day);
+    return _habitLogs
+        .where((l) => l.habitId == habitId && l.dateKey == key)
+        .fold<double>(0.0, (sum, l) => sum + l.value);
+  }
+
+  double habitAllTimeTotal(String habitId) {
+    return _habitLogs
+        .where((l) => l.habitId == habitId)
+        .fold<double>(0.0, (sum, l) => sum + l.value);
+  }
+
+  /// Compassionate 30-day consistency (count of days with any positive progress).
+  int habitActiveDaysLast30(String habitId) {
+    final today = _todayDate;
+    var activeDays = 0;
+    for (var i = 0; i < 30; i++) {
+      final d = today.subtract(Duration(days: i));
+      if (habitTotalForDay(habitId, d) > 0) activeDays++;
+    }
+    return activeDays;
+  }
+
+  Future<void> logHabitProgress(
+    String habitId,
+    double value, {
+    DateTime? day,
+    String label = '',
+  }) async {
+    final targetDay = day ?? _todayDate;
+    _habitLogs.insert(
+      0,
+      HabitLog(
+        id: _uuid.v4(),
+        habitId: habitId,
+        dateKey: dateKey(targetDay),
+        value: value,
+        label: label,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+    await _store.saveHabitLogs(_habitLogs);
+    SoundService.playComplete();
+    notifyListeners();
+  }
+
+  Future<void> addCustomHabit({
+    required String name,
+    required String unit,
+    required double dailyGoal,
+    required int colorValue,
+  }) async {
+    final utc = DateTime.now().toUtc();
+    _habits.add(
+      HabitItem(
+        id: _uuid.v4(),
+        name: name.trim(),
+        type: HabitType.custom,
+        unit: unit.trim().isEmpty ? 'times' : unit.trim(),
+        dailyGoal: dailyGoal <= 0 ? 1 : dailyGoal,
+        colorValue: colorValue,
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+    );
+    await _store.saveHabits(_habits);
+    SoundService.playCreate();
+    notifyListeners();
+  }
+
+  Future<void> updateHabit(HabitItem updated) async {
+    final idx = _habits.indexWhere((h) => h.id == updated.id);
+    if (idx == -1) return;
+    _habits[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
+    await _store.saveHabits(_habits);
+    notifyListeners();
+  }
+
+  // --- Task Mutations ---
+
+  Future<TaskItem> addTaskFromParsed(
+    ParsedTaskInput parsed, {
+    List<AttachmentItem> extraAttachments = const [],
+  }) async {
+    final nowUtc = DateTime.now().toUtc();
+    final task = TaskItem(
+      id: _uuid.v4(),
+      title: parsed.cleanTitle,
+      dueDate: parsed.dueDate ?? _todayDate,
+      dueTimeMinutes: parsed.dueTimeMinutes,
+      recurrence: parsed.recurrence,
+      project: parsed.project,
+      attachments: [...parsed.extractedLinks, ...extraAttachments],
+      isHighlight: parsed.isHighlight,
+      createdAt: nowUtc,
+      updatedAt: nowUtc,
+    );
+    _tasks.insert(0, task);
+    await _store.saveTasks(_tasks);
+    SoundService.playCreate();
+    notifyListeners();
+    return task;
+  }
+
+  Future<void> updateTask(TaskItem updated) async {
+    final idx = _tasks.indexWhere((t) => t.id == updated.id);
+    if (idx == -1) return;
+    _tasks[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
+    await _store.saveTasks(_tasks);
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
+  Future<void> toggleTaskCompletion(String id) async {
+    final idx = _tasks.indexWhere((t) => t.id == id);
+    if (idx == -1) return;
+    final current = _tasks[idx];
+    final nowUtc = DateTime.now().toUtc();
+    final completing = !current.isCompleted;
+
+    _tasks[idx] = current.copyWith(
+      isCompleted: completing,
+      completedAt: completing ? nowUtc : null,
+      clearCompletedAt: !completing,
+      updatedAt: nowUtc,
+    );
+
+    if (completing) SoundService.playComplete();
+
+    if (completing && current.recurrence != TaskRecurrence.none) {
+      final nextDate = current.nextRecurringDueDate();
+      if (nextDate != null) {
+        _tasks.insert(
+          0,
+          TaskItem(
+            id: _uuid.v4(),
+            title: current.title,
+            notes: current.notes,
+            dueDate: nextDate,
+            dueTimeMinutes: current.dueTimeMinutes,
+            recurrence: current.recurrence,
+            project: current.project,
+            attachments: current.attachments,
+            isHighlight: current.isHighlight,
+            createdAt: nowUtc,
+            updatedAt: nowUtc,
+          ),
+        );
+      }
+    }
+
+    await _store.saveTasks(_tasks);
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
+  Future<void> toggleHighlight(String id) async {
+    final idx = _tasks.indexWhere((t) => t.id == id);
+    if (idx == -1) return;
+    _tasks[idx] = _tasks[idx].copyWith(isHighlight: !_tasks[idx].isHighlight);
+    await _store.saveTasks(_tasks);
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
+  Future<void> deleteTask(String id) async {
+    final idx = _tasks.indexWhere((t) => t.id == id);
+    if (idx == -1) return;
+    _tasks[idx] = _tasks[idx].copyWith(deletedAt: DateTime.now().toUtc());
+    await _store.saveTasks(_tasks);
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
+  // --- Calendar Event Mutations ---
+
+  Future<CalendarEvent> addEventFromParsed(
+    ParsedTaskInput parsed, {
+    String? overrideLocation,
+    int? overrideStartMinutes,
+    int? overrideEndMinutes,
+    List<AttachmentItem> extraAttachments = const [],
+  }) async {
+    final nowUtc = DateTime.now().toUtc();
+    final start = overrideStartMinutes ?? parsed.dueTimeMinutes ?? (14 * 60);
+    final end = overrideEndMinutes ?? parsed.endTimeMinutes ?? (start + 60);
+    final event = CalendarEvent(
+      id: _uuid.v4(),
+      title: parsed.cleanTitle,
+      date: parsed.dueDate ?? _todayDate,
+      startTimeMinutes: start,
+      endTimeMinutes: end > start ? end : start + 60,
+      location: (overrideLocation ?? '').trim().isNotEmpty
+          ? overrideLocation!.trim()
+          : parsed.location,
+      project: parsed.project,
+      recurrence: parsed.recurrence,
+      attachments: [...parsed.extractedLinks, ...extraAttachments],
+      createdAt: nowUtc,
+      updatedAt: nowUtc,
+    );
+    _events.insert(0, event);
+    await _store.saveEvents(_events);
+    SoundService.playCreate();
+    notifyListeners();
+    return event;
+  }
+
+  Future<void> updateEvent(CalendarEvent updated) async {
+    final idx = _events.indexWhere((e) => e.id == updated.id);
+    if (idx == -1) return;
+    _events[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
+    await _store.saveEvents(_events);
+    notifyListeners();
+  }
+
+  Future<void> deleteEvent(String id) async {
+    final idx = _events.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    _events[idx] = _events[idx].copyWith(deletedAt: DateTime.now().toUtc());
+    await _store.saveEvents(_events);
+    notifyListeners();
+  }
+
+  Future<int> rolloverUnfinishedToTomorrow() async {
+    final today = _todayDate;
+    final tomorrow = today.add(const Duration(days: 1));
+    var moved = 0;
+    for (var i = 0; i < _tasks.length; i++) {
+      final t = _tasks[i];
+      if (!t.isDeleted &&
+          !t.isCompleted &&
+          (t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today))) {
+        _tasks[i] = t.copyWith(dueDate: tomorrow);
+        moved++;
+      }
+    }
+    if (moved > 0) {
+      await _store.saveTasks(_tasks);
+      notifyListeners();
+    }
+    return moved;
+  }
+
+  // --- Timestamp-Based Focus Timer (Fixed: selecting a preset does NOT auto-start) ---
+
+  bool get isFocusRunning => _focusEndTime != null && _pausedRemaining == null;
+  bool get isFocusPaused => _pausedRemaining != null;
+  bool get hasActiveFocus => isFocusRunning || isFocusPaused;
+  FocusMode get activeFocusMode => _activeFocusMode;
+  String get activeFocusTitle => _activeFocusTitle;
+  int get plannedDurationSeconds => _plannedDurationSeconds;
+  FocusSession? get recentlyCompletedSession => _recentlyCompletedSession;
+
+  Duration get focusRemaining {
+    if (_pausedRemaining != null) return _pausedRemaining!;
+    if (_focusEndTime == null) return Duration(seconds: _plannedDurationSeconds);
+    final diff = _focusEndTime!.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  double get focusProgress {
+    if (_plannedDurationSeconds <= 0) return 0;
+    final elapsed = _plannedDurationSeconds - focusRemaining.inSeconds;
+    return (elapsed / _plannedDurationSeconds).clamp(0.0, 1.0);
+  }
+
+  /// Selects a timer preset cleanly WITHOUT auto-starting it.
+  void selectFocusMode(FocusMode mode, {int? customMinutes}) {
+    if (hasActiveFocus) {
+      cancelFocusTimer();
+    }
+    if (customMinutes != null && customMinutes > 0) {
+      _customFocusMinutes = customMinutes.clamp(1, 180);
+    }
+    _activeFocusMode = mode;
+    _activeFocusTaskId = null;
+    _activeFocusTitle = switch (mode) {
+      FocusMode.fiveMin => '5-Minute Start',
+      FocusMode.pomodoro => 'Pomodoro Focus',
+      FocusMode.deepWork => 'Deep Work',
+      FocusMode.custom => '$_customFocusMinutes-Min Custom Focus',
+    };
+    _plannedDurationSeconds = switch (mode) {
+      FocusMode.fiveMin => 5 * 60,
+      FocusMode.pomodoro => 25 * 60,
+      FocusMode.deepWork => 50 * 60,
+      FocusMode.custom => _customFocusMinutes * 60,
+    };
+    notifyListeners();
+  }
+
+  void startFocusTimer({
+    TaskItem? task,
+    String? customTitle,
+    FocusMode? mode,
+    int? overrideSeconds,
+    bool switchToFocusTab = true,
+  }) {
+    _ticker?.cancel();
+    _recentlyCompletedSession = null;
+    final targetMode = mode ?? _activeFocusMode;
+    _activeFocusMode = targetMode;
+    _activeFocusTaskId = task?.id ?? _activeFocusTaskId;
+    _activeFocusTitle = customTitle ??
+        task?.title ??
+        switch (targetMode) {
+          FocusMode.fiveMin => '5-Minute Start',
+          FocusMode.pomodoro => 'Pomodoro Focus',
+          FocusMode.deepWork => 'Deep Work',
+          FocusMode.custom => '$_customFocusMinutes-Min Custom Focus',
+        };
+
+    _plannedDurationSeconds = overrideSeconds ??
+        switch (targetMode) {
+          FocusMode.fiveMin => 5 * 60,
+          FocusMode.pomodoro => 25 * 60,
+          FocusMode.deepWork => 50 * 60,
+          FocusMode.custom => _customFocusMinutes * 60,
+        };
+
+    final now = DateTime.now();
+    _focusStartedAt = now;
+    _focusEndTime = now.add(Duration(seconds: _plannedDurationSeconds));
+    _pausedRemaining = null;
+
+    if (switchToFocusTab) {
+      _selectedTab = 3; // Focus tab
+    }
+
+    SoundService.playCreate();
+    _startTicker();
+    notifyListeners();
+  }
+
+  /// Feel-Good 5-Minute Rule extension: after completing 5 min, continue for the
+  /// remaining 20 minutes on the same task (25 min total including the 5 min spent).
+  void extendFiveMinToPomodoro() {
+    final recent = _recentlyCompletedSession;
+    if (recent == null) return;
+    startFocusTimer(
+      customTitle: recent.title,
+      mode: FocusMode.pomodoro,
+      overrideSeconds: 20 * 60,
+      switchToFocusTab: false,
+    );
+  }
+
+  void pauseOrResumeFocus() {
+    if (isFocusRunning) {
+      _pausedRemaining = focusRemaining;
+      _focusEndTime = null;
+      _ticker?.cancel();
+    } else if (isFocusPaused) {
+      _focusEndTime = DateTime.now().add(_pausedRemaining!);
+      _pausedRemaining = null;
+      _startTicker();
+    }
+    notifyListeners();
+  }
+
+  void cancelFocusTimer() {
+    _ticker?.cancel();
+    _focusEndTime = null;
+    _pausedRemaining = null;
+    _focusStartedAt = null;
+    notifyListeners();
+  }
+
+  void _startTicker() {
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_focusEndTime != null && !DateTime.now().isBefore(_focusEndTime!)) {
+        _completeFocusSession();
+      } else {
+        // Only notifies timer widgets — avoids rebuilding Today/Habits/Calendar every second!
+        focusTick.value++;
+      }
+    });
+  }
+
+  Future<void> completeFocusEarly() async => _completeFocusSession();
+
+  Future<void> _completeFocusSession() async {
+    _ticker?.cancel();
+    final elapsed = _plannedDurationSeconds - focusRemaining.inSeconds;
+    final actualSeconds = elapsed < 30 ? _plannedDurationSeconds : elapsed;
+    final nowUtc = DateTime.now().toUtc();
+
+    final session = FocusSession(
+      id: _uuid.v4(),
+      linkedTaskId: _activeFocusTaskId,
+      title: _activeFocusTitle,
+      mode: _activeFocusMode,
+      startedAt: (_focusStartedAt ?? DateTime.now()).toUtc(),
+      durationSeconds: actualSeconds,
+      updatedAt: nowUtc,
+    );
+
+    _focusEndTime = null;
+    _pausedRemaining = null;
+    _focusStartedAt = null;
+    _recentlyCompletedSession = session;
+
+    _focusSessions.insert(0, session);
+    await _store.saveFocusSessions(_focusSessions);
+    SoundService.playTimerDone();
+    notifyListeners();
+  }
+
+  Future<void> tagRecentFocusEnergy(EnergyTag tag) async {
+    final recent = _recentlyCompletedSession;
+    if (recent == null) return;
+    final idx = _focusSessions.indexWhere((s) => s.id == recent.id);
+    if (idx != -1) {
+      _focusSessions[idx] = FocusSession(
+        id: recent.id,
+        linkedTaskId: recent.linkedTaskId,
+        title: recent.title,
+        mode: recent.mode,
+        startedAt: recent.startedAt,
+        durationSeconds: recent.durationSeconds,
+        energyTag: tag,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      await _store.saveFocusSessions(_focusSessions);
+    }
+    _recentlyCompletedSession = null;
+    notifyListeners();
+  }
+
+  void dismissRecentFocusBanner() {
+    _recentlyCompletedSession = null;
+    notifyListeners();
+  }
+
+  // --- Phase 3: Encrypted Journal Vault Actions ---
+
+  Future<String> setupJournalVault(String passphrase) async {
+    final result = await VaultCrypto.createVault(passphrase);
+    _vaultConfig = result.config;
+    _unlockedVaultKey = result.vaultKey;
+    _unlockedJournalEntries = [];
+    await _store.saveVaultConfig(result.config);
+    SoundService.playCreate();
+    notifyListeners();
+    return result.recoveryKeyDisplay;
+  }
+
+  Future<bool> unlockJournalVault(String secret) async {
+    final config = _vaultConfig;
+    if (config == null) return false;
+    final key = await VaultCrypto.unlockVault(config, secret);
+    if (key == null) return false;
+
+    final decrypted = <JournalEntry>[];
+    for (final rec in _journalRecords.where((r) => !r.isDeleted)) {
+      try {
+        final clearJsonStr = await VaultCrypto.decryptText(
+          EncryptedPayload(
+            ciphertextB64: rec.ciphertextB64,
+            nonceB64: rec.nonceB64,
+            macB64: rec.macB64,
+          ),
+          key,
+        );
+        final map = jsonDecode(clearJsonStr) as Map<String, dynamic>;
+        decrypted.add(JournalEntry.fromDecrypted(record: rec, contentJson: map));
+      } catch (_) {
+        // Skip any corrupted record safely
+      }
+    }
+    decrypted.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    _unlockedVaultKey = key;
+    _unlockedJournalEntries = decrypted;
+    SoundService.playComplete();
+    notifyListeners();
+    return true;
+  }
+
+  void lockJournalVault() {
+    _unlockedVaultKey = null;
+    _unlockedJournalEntries = [];
+    notifyListeners();
+  }
+
+  Future<void> saveJournalEntry({
+    String? existingId,
+    required String title,
+    required String body,
+    EnergyTag? energyTag,
+    List<JournalPhoto> photos = const [],
+    List<JournalVoiceNote> voiceNotes = const [],
+  }) async {
+    final key = _unlockedVaultKey;
+    if (key == null) return;
+
+    final nowUtc = DateTime.now().toUtc();
+    final id = existingId ?? _uuid.v4();
+    final existingIdx = _journalRecords.indexWhere((r) => r.id == id);
+    final createdAt = existingIdx != -1 ? _journalRecords[existingIdx].createdAt : nowUtc;
+    final dayKey = existingIdx != -1
+        ? _journalRecords[existingIdx].dateKey
+        : dateKey(_todayDate);
+
+    final entry = JournalEntry(
+      id: id,
+      dateKey: dayKey,
+      title: title.trim().isEmpty ? 'Untitled Reflection' : title.trim(),
+      body: body.trim(),
+      energyTag: energyTag,
+      photos: photos,
+      voiceNotes: voiceNotes,
+      createdAt: createdAt,
+      updatedAt: nowUtc,
+    );
+
+    final encrypted = await VaultCrypto.encryptText(
+      jsonEncode(entry.contentToJson()),
+      key,
+    );
+
+    final record = EncryptedJournalRecord(
+      id: id,
+      dateKey: dayKey,
+      ciphertextB64: encrypted.ciphertextB64,
+      nonceB64: encrypted.nonceB64,
+      macB64: encrypted.macB64,
+      createdAt: createdAt,
+      updatedAt: nowUtc,
+    );
+
+    if (existingIdx != -1) {
+      _journalRecords[existingIdx] = record;
+    } else {
+      _journalRecords.insert(0, record);
+    }
+
+    final memIdx = _unlockedJournalEntries.indexWhere((e) => e.id == id);
+    if (memIdx != -1) {
+      _unlockedJournalEntries[memIdx] = entry;
+    } else {
+      _unlockedJournalEntries.insert(0, entry);
+    }
+
+    await _store.saveJournalRecords(_journalRecords);
+    SoundService.playCreate();
+    notifyListeners();
+  }
+
+  Future<void> deleteJournalEntry(String id) async {
+    final idx = _journalRecords.indexWhere((r) => r.id == id);
+    if (idx != -1) {
+      final old = _journalRecords[idx];
+      _journalRecords[idx] = EncryptedJournalRecord(
+        id: old.id,
+        dateKey: old.dateKey,
+        ciphertextB64: old.ciphertextB64,
+        nonceB64: old.nonceB64,
+        macB64: old.macB64,
+        createdAt: old.createdAt,
+        updatedAt: DateTime.now().toUtc(),
+        deletedAt: DateTime.now().toUtc(),
+      );
+      await _store.saveJournalRecords(_journalRecords);
+    }
+    _unlockedJournalEntries.removeWhere((e) => e.id == id);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    focusTick.dispose();
+    super.dispose();
+  }
+}

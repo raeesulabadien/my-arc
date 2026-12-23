@@ -1,0 +1,150 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:my_arc/main.dart';
+import 'package:my_arc/services/local_store.dart';
+import 'package:my_arc/services/sound_service.dart';
+import 'package:my_arc/state/app_state.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    SoundService.enabled = false; // Mute audio plugin during headless test run
+  });
+
+  Future<AppState> pumpMyArc(
+    WidgetTester tester, {
+    required Size size,
+    EdgeInsets padding = EdgeInsets.zero,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final store = LocalStore();
+    final state = AppState(store);
+    await state.init();
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData(size: size, padding: padding),
+        child: ChangeNotifierProvider.value(
+          value: state,
+          child: const MyArcApp(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return state;
+  }
+
+  testWidgets('Desktop (1280x800): Full click-through across every tab and flow',
+      (tester) async {
+    final state = await pumpMyArc(tester, size: const Size(1280, 800));
+
+    // 1. Today tab renders cleanly
+    expect(find.text('DAILY HIGHLIGHTS'), findsOneWidget);
+    expect(find.text('PDC Class'), findsOneWidget);
+
+    // Filter by Study does NOT change Daily Arc progress
+    final initialArc = state.todayArcProgress;
+    await tester.tap(find.text('Study').first);
+    await tester.pumpAndSettle();
+    expect(state.todayArcProgress, initialArc);
+    await tester.tap(find.text('All').first);
+    await tester.pumpAndSettle();
+
+    // Open Quick-Add, type a task, submit
+    await tester.tap(find.byTooltip('Quick Add (Ctrl+K)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add your task...'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Audit test task tomorrow 4pm #work');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(state.activeTasks.any((t) => t.title == 'Audit test task'), isTrue);
+
+    // 2. Habits tab: log Quran Rubah & Book Reading +5 pages
+    await tester.tap(find.text('Habits'));
+    await tester.pumpAndSettle();
+    expect(find.text('Habits & Deen'), findsOneWidget);
+    await tester.tap(find.text('+ Rubah (¼)'));
+    await tester.pumpAndSettle();
+    expect(state.habitAllTimeTotal('habit_quran'), 0.25);
+
+    // 3. Calendar tab: Month -> Week -> Day views render with zero overflow
+    await tester.tap(find.text('Calendar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Month'), findsOneWidget);
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Day'));
+    await tester.pumpAndSettle();
+    expect(find.text('TIMELINE'), findsOneWidget);
+
+    // 4. Focus tab: selecting 25m Pomodoro does NOT auto-start; 5m finish offers Extend to 25m
+    await tester.tap(find.text('Focus'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('25m Pomodoro'));
+    await tester.pumpAndSettle();
+    expect(state.isFocusRunning, isFalse);
+    expect(find.text('25:00'), findsOneWidget);
+
+    await tester.tap(find.text('5m Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pump();
+    expect(state.isFocusRunning, isTrue);
+    await tester.tap(find.text('Finish'));
+    await tester.pumpAndSettle();
+    expect(find.text('Extend to 25m (+20m left)'), findsOneWidget);
+
+    // 5. Settings tab: toggle Light Mode & Battery Saving Mode
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Battery Saving Mode'), findsOneWidget);
+    await tester.tap(find.text('Light'));
+    await tester.pumpAndSettle();
+    expect(state.themeMode, ThemeMode.light);
+    await tester.tap(find.text('Battery Saving Mode'));
+    await tester.pumpAndSettle();
+    expect(state.batterySavingMode, isTrue);
+  });
+
+  testWidgets(
+      'Mobile Android Notch (390x844 + top camera cutout): Zero overflow across all tabs',
+      (tester) async {
+    await pumpMyArc(
+      tester,
+      size: const Size(390, 844),
+      padding: const EdgeInsets.only(top: 44, bottom: 28),
+    );
+
+    // Today
+    expect(find.text('My Arc'), findsOneWidget);
+
+    // Habits
+    await tester.tap(find.text('Habits'));
+    await tester.pumpAndSettle();
+    expect(find.text('Habits & Deen'), findsOneWidget);
+
+    // Calendar (Month, Week, Day)
+    await tester.tap(find.text('Calendar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Day'));
+    await tester.pumpAndSettle();
+
+    // Focus
+    await tester.tap(find.text('Focus'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start'), findsOneWidget);
+
+    // Journal
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lock Your Journal'), findsOneWidget);
+  });
+}
