@@ -65,7 +65,7 @@ class AppShell extends StatelessWidget {
                     if (state.isFocusRunning)
                       ValueListenableBuilder<int>(
                         valueListenable: state.focusTick,
-                        builder: (_, _, _) => TextButton.icon(
+                        builder: (ctx, tick, child) => TextButton.icon(
                           onPressed: () => state.setTab(3),
                           icon: const Icon(Icons.timer_rounded,
                               size: 15, color: ArcColors.amber),
@@ -259,7 +259,7 @@ class _DesktopSidebar extends StatelessWidget {
           ),
           ValueListenableBuilder<int>(
             valueListenable: state.focusTick,
-            builder: (_, _, _) => _SidebarItem(
+            builder: (ctx, tick, child) => _SidebarItem(
               icon: Icons.timer_rounded,
               label: 'Focus',
               accent: ArcColors.amber,

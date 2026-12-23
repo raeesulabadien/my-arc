@@ -39,7 +39,7 @@ class DailyArcGauge extends StatelessWidget {
               tween: Tween(begin: 0, end: progress.clamp(0.0, 1.0)),
               duration: const Duration(milliseconds: 500),
               curve: Curves.easeOutCubic,
-              builder: (_, val, _) => CustomPaint(
+              builder: (ctx, val, child) => CustomPaint(
                 painter: _ArcRingPainter(
                   progress: val,
                   trackColor: theme.colorScheme.onSurface.withValues(alpha: 0.08),

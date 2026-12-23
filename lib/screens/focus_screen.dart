@@ -178,7 +178,7 @@ class FocusScreen extends StatelessWidget {
         Center(
           child: ValueListenableBuilder<int>(
             valueListenable: state.focusTick,
-            builder: (context, _, _) {
+            builder: (context, tick, child) {
               final tickRemaining = state.focusRemaining;
               final tickProgress = state.hasActiveFocus ? state.focusProgress : 0.0;
               return Container(

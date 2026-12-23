@@ -852,7 +852,7 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: _photos.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        separatorBuilder: (ctx, idx) => const SizedBox(width: 8),
                         itemBuilder: (_, i) {
                           final p = _photos[i];
                           return Stack(
