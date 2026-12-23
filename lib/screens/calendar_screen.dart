@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../models/calendar_event.dart';
 import '../models/focus_session.dart';
-import '../models/task_item.dart';
 import '../services/time_format.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';

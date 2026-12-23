@@ -20,10 +20,12 @@ subprojects {
 }
 
 subprojects {
-    plugins.withId("com.android.library") {
-        extensions.configure<com.android.build.gradle.LibraryExtension> {
-            if ((compileSdk ?: 0) < 36) {
-                compileSdk = 36
+    if (project.name != "app") {
+        project.afterEvaluate {
+            extensions.findByType(com.android.build.gradle.LibraryExtension::class.java)?.apply {
+                if ((compileSdk ?: 0) < 36) {
+                    compileSdk = 36
+                }
             }
         }
     }
