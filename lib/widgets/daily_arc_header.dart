@@ -308,7 +308,7 @@ class _ArcRingPainter extends CustomPainter {
         center.dx + radius * math.cos(tipAngle),
         center.dy + radius * math.sin(tipAngle),
       );
-      canvas.drawCircle(tip, 3.2, Paint()..color = const Color(0xFFFEF08A));
+      canvas.drawCircle(tip, 3.6, Paint()..color = ArcColors.brandIce);
     }
   }
 

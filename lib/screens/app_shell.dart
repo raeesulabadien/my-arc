@@ -151,18 +151,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           floatingActionButton: (isDesktop || state.selectedTab == 5)
               ? null
               : SizedBox(
-                  width: 54,
-                  height: 54,
+                  width: 56,
+                  height: 56,
                   child: FloatingActionButton(
                     onPressed: () {
                       HapticFeedback.selectionClick();
                       showQuickAddSheet(context, startAsEvent: state.selectedTab == 2);
                     },
                     tooltip: 'Quick Add (Ctrl+K)',
-                    backgroundColor: theme.colorScheme.onSurface,
-                    foregroundColor: theme.colorScheme.surface,
-                    elevation: 3,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                    backgroundColor: ArcColors.brandAzure,
+                    foregroundColor: Colors.white,
+                    elevation: 4,
+                    shape: const CircleBorder(),
                     child: const Icon(Icons.add_rounded, size: 28),
                   ),
                 ),
@@ -429,7 +429,7 @@ class _SidebarItem extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
           decoration: BoxDecoration(
             color: selected
-                ? theme.colorScheme.onSurface.withValues(alpha: 0.085)
+                ? ArcColors.brandSky.withValues(alpha: theme.brightness == Brightness.dark ? 0.14 : 0.12)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
           ),
