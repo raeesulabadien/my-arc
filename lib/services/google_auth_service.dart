@@ -6,18 +6,16 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
-/// OAuth client configuration. Injected at build time with `--dart-define`
-/// so no client ids / secrets are ever committed to the repo. See GOOGLE_SIGNIN_SETUP.md.
+/// OAuth client configuration.
+/// - Android uses native Google Sign-In (Google Play Services matches package name + release SHA-1
+///   automatically against your Android OAuth client in Google Cloud — no secret or redirect URI needed).
+/// - Desktop (Windows/Linux) injects the Desktop OAuth client id + secret at build time via `--dart-define`.
 class GoogleOAuthConfig {
-  /// "Android" type OAuth client (no secret). Used on Android via custom-scheme redirect + PKCE.
-  static const androidClientId = String.fromEnvironment('GOOGLE_ANDROID_CLIENT_ID');
-
-  /// "Desktop app" type OAuth client. Google requires a (non-confidential) secret on token exchange.
   static const desktopClientId = String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_ID');
   static const desktopClientSecret = String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_SECRET');
 
@@ -32,16 +30,8 @@ class GoogleOAuthConfig {
 
   static bool get isAndroid => !kIsWeb && Platform.isAndroid;
 
-  static String get clientId => isAndroid ? androidClientId : desktopClientId;
-
   static bool get isConfigured =>
-      clientId.isNotEmpty && (isAndroid || desktopClientSecret.isNotEmpty);
-
-  /// Android redirect: reverse-DNS of the client id (required by Google for Android clients).
-  static String get androidRedirectUri {
-    final id = androidClientId.replaceAll('.apps.googleusercontent.com', '');
-    return 'com.googleusercontent.apps.$id:/oauth2redirect';
-  }
+      isAndroid || (desktopClientId.isNotEmpty && desktopClientSecret.isNotEmpty);
 }
 
 class GoogleAuthException implements Exception {
@@ -58,10 +48,10 @@ class GoogleAccount {
   const GoogleAccount({required this.name, required this.email, required this.photoUrl});
 }
 
-/// Proper Google sign-in: OAuth 2.0 Authorization Code + PKCE (S256) with `state` validation.
-/// - Desktop (Windows/Linux): system browser + loopback redirect on 127.0.0.1 (random port).
-/// - Android: system browser (Custom Tab) via AppAuth + reverse-client-id redirect.
-/// Tokens live ONLY in the OS keystore (Android Keystore / DPAPI / libsecret), never in prefs.
+/// Cross-platform Google sign-in:
+/// - Android: native in-app Google account picker (Google Play Services) using device accounts.
+/// - Desktop (Windows/Linux): OAuth 2.0 Authorization Code + PKCE (S256) in system browser + loopback 127.0.0.1.
+/// Tokens live ONLY in Google Play Services / OS keystore (DPAPI / libsecret), never in SharedPreferences.
 class GoogleAuthService {
   static const _authEndpoint = 'https://accounts.google.com/o/oauth2/v2/auth';
   static const _tokenEndpoint = 'https://oauth2.googleapis.com/token';
@@ -72,14 +62,25 @@ class GoogleAuthService {
   static const _kExpiry = 'my_arc_google_access_expiry';
 
   final FlutterSecureStorage _secure;
-  final FlutterAppAuth _appAuth = const FlutterAppAuth();
+  GoogleSignIn? _androidSignIn;
   static final _rng = Random.secure();
 
   GoogleAuthService({FlutterSecureStorage? secure})
       : _secure = secure ?? const FlutterSecureStorage();
 
+  GoogleSignIn get _googleSignIn => _androidSignIn ??= GoogleSignIn(
+        scopes: const <String>[
+          'email',
+          'profile',
+          GoogleOAuthConfig.driveScope,
+        ],
+      );
+
   Future<bool> hasSession() async {
     try {
+      if (GoogleOAuthConfig.isAndroid) {
+        return await _googleSignIn.isSignedIn();
+      }
       return (await _secure.read(key: _kRefresh)) != null ||
           (await _secure.read(key: _kAccess)) != null;
     } catch (_) {
@@ -89,56 +90,59 @@ class GoogleAuthService {
 
   // ---------------------------------------------------------------- sign in
 
-  /// Interactive sign-in. Persists tokens securely and returns the Google profile.
+  /// Interactive sign-in. Returns the Google profile (Name, Email, Photo).
   Future<GoogleAccount> signIn() async {
     if (!GoogleOAuthConfig.isConfigured) {
       throw GoogleAuthException(
           'Google sign-in is not configured in this build (missing OAuth client id).');
     }
     if (GoogleOAuthConfig.isAndroid) {
-      await _signInAndroid();
-    } else {
-      await _signInDesktop();
+      return _signInAndroid();
     }
+    await _signInDesktop();
     final token = await getAccessToken();
     final profile = token == null ? null : await fetchProfile(token);
     if (profile == null) throw GoogleAuthException('Signed in, but could not read Google profile.');
     return profile;
   }
 
-  Future<void> _signInAndroid() async {
+  Future<GoogleAccount> _signInAndroid() async {
     try {
-      final res = await _appAuth.authorizeAndExchangeCode(
-        AuthorizationTokenRequest(
-          GoogleOAuthConfig.androidClientId,
-          GoogleOAuthConfig.androidRedirectUri,
-          serviceConfiguration: const AuthorizationServiceConfiguration(
-            authorizationEndpoint: _authEndpoint,
-            tokenEndpoint: _tokenEndpoint,
-          ),
-          scopes: GoogleOAuthConfig.scopes,
-          promptValues: const ['consent'],
-          additionalParameters: const {'access_type': 'offline'},
-        ),
-      );
-      if (res.accessToken == null) throw GoogleAuthException('Google returned no access token.');
-      if (res.scopes != null && !res.scopes!.contains(GoogleOAuthConfig.driveScope)) {
-        throw GoogleAuthException(
-            'Drive access was not granted. Please tick the Google Drive permission to enable sync.');
+      final account = await _googleSignIn.signIn();
+      if (account == null) {
+        throw GoogleAuthException('Google sign-in was cancelled.');
       }
-      await _persist(
-        accessToken: res.accessToken!,
-        refreshToken: res.refreshToken,
-        expiresAt: res.accessTokenExpirationDateTime,
+      final granted = await _googleSignIn.requestScopes(
+        const <String>[GoogleOAuthConfig.driveScope],
+      );
+      if (!granted) {
+        throw GoogleAuthException(
+            'Drive access was not granted. Please allow Google Drive permission to enable sync.');
+      }
+      final auth = await account.authentication;
+      if (auth.accessToken == null || auth.accessToken!.isEmpty) {
+        throw GoogleAuthException('Google did not return an access token.');
+      }
+      return GoogleAccount(
+        name: (account.displayName ?? '').trim(),
+        email: account.email.trim(),
+        photoUrl: (account.photoUrl ?? '').trim(),
       );
     } on GoogleAuthException {
       rethrow;
     } on PlatformException catch (e) {
-      final msg = (e.message ?? e.code).trim();
-      if (msg.toLowerCase().contains('cancel')) {
+      final raw = '${e.code}: ${e.message ?? ''}'.trim();
+      if (raw.contains('12501') || raw.toLowerCase().contains('cancel')) {
         throw GoogleAuthException('Google sign-in was cancelled.');
       }
-      throw GoogleAuthException('Google sign-in failed: $msg');
+      if (raw.contains('10:')) {
+        throw GoogleAuthException(
+            'Google sign-in config mismatch (code 10). Check Android SHA-1 & package name in Google Cloud.');
+      }
+      if (raw.contains('7:')) {
+        throw GoogleAuthException('Network error during Google sign-in. Check your connection.');
+      }
+      throw GoogleAuthException('Google sign-in failed ($raw).');
     } catch (e) {
       throw GoogleAuthException('Google sign-in failed: $e');
     }
@@ -146,7 +150,8 @@ class GoogleAuthService {
 
   Future<void> _signInDesktop() async {
     final verifier = _randomUrlSafe(64);
-    final challenge = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
+    final challenge =
+        base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
     final state = _randomUrlSafe(32);
 
     // Loopback only (127.0.0.1) so nothing on the network can read the redirect.
@@ -234,6 +239,17 @@ class GoogleAuthService {
 
   /// Returns a valid access token, silently refreshing when near expiry. Null = must sign in again.
   Future<String?> getAccessToken() async {
+    if (GoogleOAuthConfig.isAndroid) {
+      try {
+        final user =
+            _googleSignIn.currentUser ?? await _googleSignIn.signInSilently(suppressErrors: true);
+        if (user == null) return null;
+        final auth = await user.authentication;
+        return auth.accessToken;
+      } catch (_) {
+        return null;
+      }
+    }
     final access = await _secure.read(key: _kAccess);
     final expiry = DateTime.tryParse(await _secure.read(key: _kExpiry) ?? '');
     if (access != null &&
@@ -241,17 +257,17 @@ class GoogleAuthService {
         expiry.isAfter(DateTime.now().toUtc().add(const Duration(minutes: 2)))) {
       return access;
     }
-    return _refresh();
+    return _refreshDesktop();
   }
 
-  Future<String?> _refresh() async {
+  Future<String?> _refreshDesktop() async {
     final refresh = await _secure.read(key: _kRefresh);
     if (refresh == null) return null;
     final http.Response res;
     try {
       res = await http.post(Uri.parse(_tokenEndpoint), body: {
-        'client_id': GoogleOAuthConfig.clientId,
-        if (!GoogleOAuthConfig.isAndroid) 'client_secret': GoogleOAuthConfig.desktopClientSecret,
+        'client_id': GoogleOAuthConfig.desktopClientId,
+        'client_secret': GoogleOAuthConfig.desktopClientSecret,
         'refresh_token': refresh,
         'grant_type': 'refresh_token',
       }).timeout(const Duration(seconds: 20));
@@ -286,7 +302,9 @@ class GoogleAuthService {
     await _secure.write(key: _kAccess, value: accessToken);
     await _secure.write(
       key: _kExpiry,
-      value: (expiresAt ?? DateTime.now().add(const Duration(minutes: 55))).toUtc().toIso8601String(),
+      value: (expiresAt ?? DateTime.now().add(const Duration(minutes: 55)))
+          .toUtc()
+          .toIso8601String(),
     );
     if (refreshToken != null) await _secure.write(key: _kRefresh, value: refreshToken);
   }
@@ -299,6 +317,16 @@ class GoogleAuthService {
 
   /// Revokes the grant at Google and wipes local tokens.
   Future<void> signOut() async {
+    if (GoogleOAuthConfig.isAndroid) {
+      try {
+        await _googleSignIn.disconnect();
+      } catch (_) {
+        try {
+          await _googleSignIn.signOut();
+        } catch (_) {}
+      }
+      return;
+    }
     final token = await _secure.read(key: _kRefresh) ?? await _secure.read(key: _kAccess);
     if (token != null) {
       try {
