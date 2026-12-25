@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -116,7 +117,8 @@ class GoogleAuthService {
             tokenEndpoint: _tokenEndpoint,
           ),
           scopes: GoogleOAuthConfig.scopes,
-          additionalParameters: const {'access_type': 'offline', 'prompt': 'consent'},
+          promptValues: const ['consent'],
+          additionalParameters: const {'access_type': 'offline'},
         ),
       );
       if (res.accessToken == null) throw GoogleAuthException('Google returned no access token.');
@@ -131,8 +133,14 @@ class GoogleAuthService {
       );
     } on GoogleAuthException {
       rethrow;
+    } on PlatformException catch (e) {
+      final msg = (e.message ?? e.code).trim();
+      if (msg.toLowerCase().contains('cancel')) {
+        throw GoogleAuthException('Google sign-in was cancelled.');
+      }
+      throw GoogleAuthException('Google sign-in failed: $msg');
     } catch (e) {
-      throw GoogleAuthException('Google sign-in was cancelled or failed.');
+      throw GoogleAuthException('Google sign-in failed: $e');
     }
   }
 
