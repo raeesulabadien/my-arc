@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Google OAuth config (local only)
+google_oauth.json
+
+android/key.properties
+*.jks

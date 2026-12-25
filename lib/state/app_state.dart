@@ -10,9 +10,11 @@ import '../models/habit_models.dart';
 import '../models/journal_models.dart';
 import '../models/project_tag.dart';
 import '../models/task_item.dart';
+import '../services/google_auth_service.dart';
 import '../services/local_store.dart';
 import '../services/nlp_parser.dart';
 import '../services/sound_service.dart';
+import '../services/sync_crypto.dart';
 import '../services/sync_engine.dart';
 import '../services/vault_crypto.dart';
 import '../services/widget_sync_service.dart';
@@ -39,12 +41,16 @@ class AppState extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.dark;
   bool _soundEnabled = true;
   bool _batterySavingMode = false;
-  String _userName = 'Raees';
+  String _userName = 'Friend';
   String _userEmail = '';
   String _userPhotoUrl = '';
   String? _selectedProjectFilter;
   DateTime? _lastSyncedAt;
   bool _isSyncing = false;
+  final GoogleAuthService _googleAuth = GoogleAuthService();
+  final SyncKeyStore _syncKeys = SyncKeyStore();
+  VaultConfig? _pendingRemoteVault;
+  bool _googleConnected = false;
   bool _miniWidgetMode = false;
 
   // Timestamp-based Focus Timer (isolated ValueNotifier tick so other screens never rebuild every second!)
@@ -83,9 +89,11 @@ class AppState extends ChangeNotifier {
     SoundService.enabled = _soundEnabled;
 
     final profile = _store.loadProfile();
-    _userName = profile['name']?.isNotEmpty == true ? profile['name']! : 'Raees';
+    _userName = profile['name']?.isNotEmpty == true ? profile['name']! : 'Friend';
     _userEmail = profile['email'] ?? '';
     _userPhotoUrl = profile['photoUrl'] ?? '';
+
+    _googleConnected = await _googleAuth.hasSession();
 
     if (_tasks.isEmpty) _seedStarterTasks();
     if (_events.isEmpty) _seedStarterEvents();
@@ -231,6 +239,8 @@ class AppState extends ChangeNotifier {
   String get userPhotoUrl => _userPhotoUrl;
   DateTime? get lastSyncedAt => _lastSyncedAt;
   bool get isSyncing => _isSyncing;
+  bool get googleConnected => _googleConnected;
+  bool get googleSignInAvailable => GoogleOAuthConfig.isConfigured;
   bool get miniWidgetMode => _miniWidgetMode;
 
   void toggleMiniWidgetMode() {
@@ -471,36 +481,108 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Syncs with Google Drive (`drive.file` scope) + pulls Google Name & Profile Picture.
-  Future<String> syncWithGoogleDrive(String accessToken) async {
-    if (accessToken.trim().isEmpty) return 'Missing OAuth token';
+  /// Interactive Google sign-in (OAuth2 + PKCE). Then performs a first sync.
+  Future<SyncResult> connectGoogle() async {
+    if (_isSyncing) return const SyncResult(SyncStatus.error, 'Sync already in progress');
+    try {
+      final account = await _googleAuth.signIn();
+      _googleConnected = true;
+      if (account.name.isNotEmpty) {
+        await updateProfile(
+          name: account.name,
+          email: account.email,
+          photoUrl: account.photoUrl,
+        );
+      }
+      notifyListeners();
+    } catch (e) {
+      return SyncResult(SyncStatus.error,
+          e is GoogleAuthException ? e.message : 'Google sign-in failed');
+    }
+    return syncWithGoogleDrive();
+  }
+
+  /// Revokes Google access and wipes tokens + the sync key from this device.
+  /// Local data is kept; the encrypted file in Drive is untouched.
+  Future<void> disconnectGoogle() async {
+    await _googleAuth.signOut();
+    await _syncKeys.clear();
+    _pendingRemoteVault = null;
+    _googleConnected = false;
+    _lastSyncedAt = null;
+    await updateProfile(name: _userName, email: '', photoUrl: '');
+  }
+
+  /// First device: creates the sync passphrase. Returns the one-time Recovery Key to show the user.
+  Future<String> createSyncVault(String passphrase) async {
+    final res = await VaultCrypto.createVault(passphrase);
+    await _syncKeys.save(res.vaultKey, res.config);
+    return res.recoveryKeyDisplay;
+  }
+
+  /// Another device / reinstall: unlock with sync passphrase or Recovery Key.
+  Future<bool> unlockSyncVault(String secret) async {
+    final cfg = _pendingRemoteVault;
+    if (cfg == null) return false;
+    final key = await VaultCrypto.unlockVault(cfg, secret);
+    if (key == null) return false;
+    await _syncKeys.save(key, cfg);
+    _pendingRemoteVault = null;
+    return true;
+  }
+
+  Future<SyncResult> syncWithGoogleDrive() async {
+    if (_isSyncing) return const SyncResult(SyncStatus.error, 'Sync already in progress');
     _isSyncing = true;
     notifyListeners();
     try {
-      final profile = await SyncEngine.fetchGoogleProfile(accessToken.trim());
-      if (profile != null && profile['name']!.isNotEmpty) {
-        await updateProfile(
-          name: profile['name']!,
-          email: profile['email'],
-          photoUrl: profile['photoUrl'],
-        );
+      final accessToken = await _googleAuth.getAccessToken();
+      if (accessToken == null) {
+        _googleConnected = await _googleAuth.hasSession();
+        return _googleConnected
+            ? const SyncResult(SyncStatus.error, 'You appear to be offline. Will sync when connected.')
+            : const SyncResult(SyncStatus.signInRequired, 'Google session expired. Please sign in again.');
       }
 
-      final remote = await SyncEngine.downloadDriveSnapshot(accessToken.trim());
+      final envelope = await SyncEngine.fetchRemoteEnvelope(accessToken);
+      if (envelope != null && SyncEnvelope.schemaOf(envelope) > SyncEngine.schemaVersion) {
+        return const SyncResult(
+            SyncStatus.error, 'Your Drive data is from a newer My Arc. Please update this app.');
+      }
+
+      var key = await _syncKeys.loadKey();
+      var config = await _syncKeys.loadConfig();
+      Map<String, dynamic>? remote;
+
+      if (envelope != null) {
+        if (key != null) remote = await SyncEnvelope.open(envelope, key);
+        if (remote == null) {
+          // No key here, or the Drive file uses a different key -> ask for passphrase.
+          _pendingRemoteVault = SyncEnvelope.configOf(envelope);
+          return const SyncResult(SyncStatus.needsUnlock,
+              'Enter your sync passphrase (or Recovery Key) to unlock your Drive data.');
+        }
+        config ??= SyncEnvelope.configOf(envelope);
+      } else if (key == null || config == null) {
+        return const SyncResult(SyncStatus.needsCreate,
+            'Create a sync passphrase to encrypt your data before it goes to Drive.');
+      }
+
       final merged = remote != null
           ? SyncEngine.mergeSnapshots(buildSnapshotMap(), remote)
           : buildSnapshotMap();
-
       await _applyMergedSnapshot(merged);
-      final uploaded = await SyncEngine.uploadDriveSnapshot(accessToken.trim(), merged);
+
+      final sealed = await SyncEnvelope.seal(merged, key!, config);
+      final uploaded = await SyncEngine.uploadEnvelope(accessToken, sealed);
       if (uploaded) {
         _lastSyncedAt = DateTime.now();
         SoundService.playComplete();
-        return 'Synced cleanly with Google Drive';
+        return const SyncResult(SyncStatus.ok, 'Synced securely with Google Drive');
       }
-      return 'Could not upload to Google Drive (check token/scope)';
-    } catch (e) {
-      return 'Sync error: $e';
+      return const SyncResult(SyncStatus.error, 'Could not upload to Google Drive. Try again.');
+    } catch (_) {
+      return const SyncResult(SyncStatus.error, 'Sync failed. Your local data is safe.');
     } finally {
       _isSyncing = false;
       notifyListeners();

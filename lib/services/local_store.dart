@@ -145,7 +145,7 @@ class LocalStore {
   Map<String, String> loadProfile() {
     final raw = _prefs.getString(_profileKey);
     if (raw == null || raw.isEmpty) {
-      return {'name': 'Raees', 'email': '', 'photoUrl': ''};
+      return {'name': 'Friend', 'email': '', 'photoUrl': ''};
     }
     final decoded = jsonDecode(raw) as Map<String, dynamic>;
     return decoded.map((k, v) => MapEntry(k, v.toString()));

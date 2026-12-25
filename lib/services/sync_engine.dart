@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
-/// Conflict-free Last-Write-Wins (LWW) record merge engine + Google Drive `drive.file` sync client.
-/// Merges offline edits from Android and Fedora Linux per-UUID using UTC `updatedAt` timestamps
+/// Conflict-free Last-Write-Wins (LWW) record merge engine + Google Drive `drive.appdata` sync client.
+/// Merges offline edits from Android, Windows, and Linux per-UUID using UTC `updatedAt` timestamps
 /// so neither device ever overwrites the other's work.
 class SyncEngine {
-  static const String syncFileName = 'my_arc_sync_v1.json';
+  static const String syncFileName = 'my_arc_sync_v2.json';
+  static const int schemaVersion = 2;
 
   /// Merges two lists of JSON records by `id`, keeping whichever has the newer `updatedAt`.
   static List<Map<String, dynamic>> mergeById(
@@ -89,97 +90,72 @@ class SyncEngine {
     };
   }
 
-  /// Fetches Google User Profile (Name, Email, Photo URL) using a valid OAuth access token.
-  static Future<Map<String, String>?> fetchGoogleProfile(String accessToken) async {
-    final res = await http.get(
-      Uri.parse('https://www.googleapis.com/oauth2/v3/userinfo'),
-      headers: {'Authorization': 'Bearer $accessToken'},
-    );
-    if (res.statusCode != 200) return null;
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    return {
-      'name': (data['name'] as String? ?? '').trim(),
-      'email': (data['email'] as String? ?? '').trim(),
-      'photoUrl': (data['picture'] as String? ?? '').trim(),
-    };
-  }
+  static Map<String, String> _auth(String t) => {'Authorization': 'Bearer $t'};
 
-  /// Finds existing `my_arc_sync_v1.json` in the user's Google Drive (`drive.file` scope).
+  /// Finds the sync file inside the app's hidden Drive `appDataFolder` (invisible to the user's
+  /// normal Drive and to every other app).
   static Future<String?> _findDriveFileId(String accessToken) async {
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
       'q': "name = '$syncFileName' and trashed = false",
       'fields': 'files(id, name, modifiedTime)',
-      'spaces': 'drive',
+      'spaces': 'appDataFolder',
     });
-    final res = await http.get(uri, headers: {'Authorization': 'Bearer $accessToken'});
-    if (res.statusCode != 200) return null;
+    final res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 30));
+    // Never treat an API failure as "no remote file" - that would overwrite remote data.
+    if (res.statusCode != 200) throw Exception('Drive lookup failed (${res.statusCode})');
     final files = (jsonDecode(res.body)['files'] as List<dynamic>? ?? const []);
     if (files.isEmpty) return null;
     return files.first['id'] as String?;
   }
 
-  /// Downloads the remote snapshot from Google Drive if it exists.
-  static Future<Map<String, dynamic>?> downloadDriveSnapshot(String accessToken) async {
+  /// Downloads the encrypted envelope, or null if none exists yet.
+  static Future<Map<String, dynamic>?> fetchRemoteEnvelope(String accessToken) async {
     final fileId = await _findDriveFileId(accessToken);
     if (fileId == null) return null;
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
-    final res = await http.get(uri, headers: {'Authorization': 'Bearer $accessToken'});
-    if (res.statusCode != 200) return null;
-    return jsonDecode(res.body) as Map<String, dynamic>;
+    final res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 60));
+    if (res.statusCode != 200) throw Exception('Drive download failed (${res.statusCode})');
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    if (decoded is! Map<String, dynamic> || decoded['format'] != 'my_arc_sync') {
+      throw Exception('Remote sync file is not a My Arc file');
+    }
+    return decoded;
   }
 
-  /// Uploads (creates or updates) the merged JSON snapshot in Google Drive.
-  static Future<bool> uploadDriveSnapshot(
-    String accessToken,
-    Map<String, dynamic> snapshot,
-  ) async {
+  /// Creates or updates the encrypted envelope in `appDataFolder`.
+  static Future<bool> uploadEnvelope(String accessToken, Map<String, dynamic> envelope) async {
     final existingId = await _findDriveFileId(accessToken);
-    final bodyBytes = utf8.encode(jsonEncode(snapshot));
+    final bodyBytes = utf8.encode(jsonEncode(envelope));
 
     if (existingId != null) {
-      final uri = Uri.https(
-        'www.googleapis.com',
-        '/upload/drive/v3/files/$existingId',
-        {'uploadType': 'media'},
-      );
-      final res = await http.patch(
-        uri,
-        headers: {
-          'Authorization': 'Bearer $accessToken',
-          'Content-Type': 'application/json',
-        },
-        body: bodyBytes,
-      );
-      return res.statusCode >= 200 && res.statusCode < 300;
-    } else {
-      // Multipart upload: metadata + JSON content
-      const boundary = 'my_arc_sync_boundary';
-      final metaJson = jsonEncode({
-        'name': syncFileName,
-        'mimeType': 'application/json',
-      });
-      final multipartBody = '--$boundary\r\n'
-          'Content-Type: application/json; charset=UTF-8\r\n\r\n'
-          '$metaJson\r\n'
-          '--$boundary\r\n'
-          'Content-Type: application/json\r\n\r\n'
-          '${utf8.decode(bodyBytes)}\r\n'
-          '--$boundary--';
-
-      final uri = Uri.https(
-        'www.googleapis.com',
-        '/upload/drive/v3/files',
-        {'uploadType': 'multipart'},
-      );
-      final res = await http.post(
-        uri,
-        headers: {
-          'Authorization': 'Bearer $accessToken',
-          'Content-Type': 'multipart/related; boundary=$boundary',
-        },
-        body: utf8.encode(multipartBody),
-      );
+      final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files/$existingId',
+          {'uploadType': 'media'});
+      final res = await http
+          .patch(uri,
+              headers: {..._auth(accessToken), 'Content-Type': 'application/json'},
+              body: bodyBytes)
+          .timeout(const Duration(seconds: 60));
       return res.statusCode >= 200 && res.statusCode < 300;
     }
+    const boundary = 'my_arc_sync_boundary';
+    final meta = jsonEncode({
+      'name': syncFileName,
+      'mimeType': 'application/json',
+      'parents': ['appDataFolder'],
+    });
+    final body = '--$boundary\r\n'
+        'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+        '$meta\r\n'
+        '--$boundary\r\n'
+        'Content-Type: application/json\r\n\r\n'
+        '${utf8.decode(bodyBytes)}\r\n'
+        '--$boundary--';
+    final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files', {'uploadType': 'multipart'});
+    final res = await http
+        .post(uri,
+            headers: {..._auth(accessToken), 'Content-Type': 'multipart/related; boundary=$boundary'},
+            body: utf8.encode(body))
+        .timeout(const Duration(seconds: 60));
+    return res.statusCode >= 200 && res.statusCode < 300;
   }
 }

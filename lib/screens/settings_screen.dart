@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../models/project_tag.dart';
 import '../services/file_upload_service.dart';
+import '../services/sync_crypto.dart';
 import '../services/time_format.dart';
 import '../state/app_state.dart';
 import '../widgets/arc_toast.dart';
@@ -50,7 +52,7 @@ class SettingsScreen extends StatelessWidget {
                     Text(
                       state.userEmail.isNotEmpty
                           ? state.userEmail
-                          : 'Google Drive sync connects in Phase 4 (editable now)',
+                          : 'Not signed in to Google (local only)',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -229,11 +231,18 @@ class SettingsScreen extends StatelessWidget {
             children: [
               ListTile(
                 leading: const Icon(Icons.cloud_sync_outlined, size: 20),
-                title: Text('Sync with Google Drive', style: theme.textTheme.titleMedium),
+                title: Text(
+                  state.googleConnected ? 'Sync now' : 'Sign in with Google',
+                  style: theme.textTheme.titleMedium,
+                ),
                 subtitle: Text(
-                  state.lastSyncedAt != null
-                      ? 'Last synced cleanly • pulls Google profile + merges devices'
-                      : 'Conflict-free merge sync (drive.file scope) + Google profile photo',
+                  !state.googleSignInAvailable
+                      ? 'Not configured in this build (see GOOGLE_SIGNIN_SETUP.md)'
+                      : state.googleConnected
+                          ? (state.lastSyncedAt != null
+                              ? 'Synced ${state.lastSyncedAt!.toLocal().toString().substring(0, 16)} - encrypted before upload'
+                              : 'Connected - encrypted before upload')
+                          : 'Syncs to your own Google Drive. Everything is encrypted before upload.',
                   style: theme.textTheme.bodySmall,
                 ),
                 trailing: state.isSyncing
@@ -243,8 +252,22 @@ class SettingsScreen extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.chevron_right_rounded),
-                onTap: state.isSyncing ? null : () => _googleSyncDialog(context, state),
+                onTap: (state.isSyncing || !state.googleSignInAvailable)
+                    ? null
+                    : () => _googleSyncAction(context, state),
               ),
+              if (state.googleConnected) ...[
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.logout_rounded, size: 20),
+                  title: Text('Disconnect Google', style: theme.textTheme.titleMedium),
+                  subtitle: Text(
+                    'Revokes access and removes tokens from this device. Local data stays.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  onTap: state.isSyncing ? null : () => _googleDisconnectAction(context, state),
+                ),
+              ],
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.download_outlined, size: 20),
@@ -397,40 +420,205 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _googleSyncDialog(BuildContext context, AppState state) async {
-    final tokenCtrl = TextEditingController();
+  Future<void> _googleSyncAction(BuildContext context, AppState state) async {
+    var res = state.googleConnected
+        ? await state.syncWithGoogleDrive()
+        : await state.connectGoogle();
+    // Guided encryption setup (max 2 passes: set up / unlock, then sync again).
+    for (var i = 0; i < 2; i++) {
+      if (!context.mounted) return;
+      if (res.status == SyncStatus.needsCreate) {
+        final ok = await _createSyncPassphraseFlow(context, state);
+        if (!ok) return;
+      } else if (res.status == SyncStatus.needsUnlock) {
+        final ok = await _unlockSyncFlow(context, state);
+        if (!ok) return;
+      } else {
+        break;
+      }
+      res = await state.syncWithGoogleDrive();
+    }
+    if (context.mounted) {
+      ArcToast.show(context, res.message, icon: Icons.cloud_done_rounded);
+    }
+  }
+
+  Future<bool> _createSyncPassphraseFlow(BuildContext context, AppState state) async {
+    final c1 = TextEditingController();
+    final c2 = TextEditingController();
+    String? err;
+    final String? pass;
+    try {
+      pass = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Text('Protect your sync'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Everything is encrypted on this device before it goes to Google Drive. '
+                  'Choose a sync passphrase. You will need it on your other devices. '
+                  'Google and My Arc cannot recover it.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: c1,
+                  obscureText: true,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Passphrase (min 8 characters)'),
+                ),
+                TextField(
+                  controller: c2,
+                  obscureText: true,
+                  decoration: InputDecoration(labelText: 'Repeat passphrase', errorText: err),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  if (c1.text.trim().length < 8) {
+                    setS(() => err = 'At least 8 characters');
+                  } else if (c1.text != c2.text) {
+                    setS(() => err = 'Passphrases do not match');
+                  } else {
+                    Navigator.pop(ctx, c1.text);
+                  }
+                },
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      c1.dispose();
+      c2.dispose();
+    }
+    if (pass == null || !context.mounted) return false;
+    final recovery = await state.createSyncVault(pass);
+    if (!context.mounted) return true;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        var copied = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Text('Save your Recovery Key'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'If you forget your passphrase, this key is the only way to get your synced data back. '
+                  'Write it down or save it in a password manager. It is shown once.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  recovery,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: recovery));
+                    setS(() => copied = true);
+                  },
+                  icon: Icon(copied ? Icons.check_rounded : Icons.copy_rounded, size: 16),
+                  label: Text(copied ? 'Copied' : 'Copy Recovery Key'),
+                ),
+              ],
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text("I've saved it"),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    return true;
+  }
+
+  Future<bool> _unlockSyncFlow(BuildContext context, AppState state) async {
+    final c = TextEditingController();
+    String? err;
+    try {
+      while (true) {
+        if (!context.mounted) return false;
+        final secret = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Unlock your synced data'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Enter the sync passphrase you chose on your first device, or your Recovery Key.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: c,
+                  obscureText: true,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Passphrase or Recovery Key',
+                    errorText: err,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, c.text),
+                child: const Text('Unlock'),
+              ),
+            ],
+          ),
+        );
+        if (secret == null) return false;
+        if (await state.unlockSyncVault(secret)) return true;
+        c.clear();
+        err = 'Wrong passphrase or key';
+      }
+    } finally {
+      c.dispose();
+    }
+  }
+  Future<void> _googleDisconnectAction(BuildContext context, AppState state) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Google Drive Sync'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Paste your Google OAuth access token (drive.file + profile scope) to sync & fetch your Google name/avatar.',
-              style: TextStyle(fontSize: 12.5),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: tokenCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: 'ya29....'),
-            ),
-          ],
+        title: const Text('Disconnect Google?'),
+        content: const Text(
+          'My Arc will lose access to your Google Drive and sign-in tokens are removed from this device. '
+          'Your local data and the synced file in Drive are not deleted.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sync Now')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Disconnect')),
         ],
       ),
     );
-    if (ok == true && tokenCtrl.text.trim().isNotEmpty && context.mounted) {
-      final msg = await state.syncWithGoogleDrive(tokenCtrl.text.trim());
-      if (context.mounted) {
-        ArcToast.show(context, msg, icon: Icons.cloud_done_rounded);
-      }
-    }
+    if (ok == true) await state.disconnectGoogle();
   }
 }
 

@@ -1,7 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -27,13 +34,43 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Redirect scheme for Google sign-in (reverse of the Android OAuth client id).
+        // Automatically reads GOOGLE_ANDROID_CLIENT_ID from ../google_oauth.json locally,
+        // or from -PgoogleAndroidClientId / ORG_GRADLE_PROJECT_googleAndroidClientId in CI.
+        val googleClientId = (project.findProperty("googleAndroidClientId") as String?)
+            ?.takeIf { it.isNotBlank() }
+            ?: run {
+                val oauthFile = rootProject.file("../google_oauth.json")
+                if (oauthFile.exists()) {
+                    Regex("\"GOOGLE_ANDROID_CLIENT_ID\"\\s*:\\s*\"([^\"]+)\"")
+                        .find(oauthFile.readText())
+                        ?.groupValues?.get(1)
+                        ?.trim()
+                } else null
+            }
+            ?: ""
+        manifestPlaceholders["appAuthRedirectScheme"] =
+            if (googleClientId.isNotEmpty())
+                "com.googleusercontent.apps." + googleClientId.removeSuffix(".apps.googleusercontent.com")
+            else "com.myarc.my_arc.unconfigured"
+    }
+
+    signingConfigs {
+        if (keyProps.containsKey("storeFile")) {
+            create("release") {
+                storeFile = file(keyProps["storeFile"] as String)
+                storePassword = keyProps["storePassword"] as String
+                keyAlias = keyProps["keyAlias"] as String
+                keyPassword = keyProps["keyPassword"] as String
+            }
+        }
     }
 
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

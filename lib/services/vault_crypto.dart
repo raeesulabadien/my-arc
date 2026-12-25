@@ -14,6 +14,9 @@ class VaultConfig {
   final String recoveryNonceB64;
   final String recoveryMacB64;
 
+  /// PBKDF2-HMAC-SHA256 iteration count. Defaults to 30000 for legacy v1 configs.
+  final int kdfIterations;
+
   const VaultConfig({
     required this.passphraseSaltB64,
     required this.passphraseWrappedKeyB64,
@@ -23,6 +26,7 @@ class VaultConfig {
     required this.recoveryWrappedKeyB64,
     required this.recoveryNonceB64,
     required this.recoveryMacB64,
+    this.kdfIterations = 30000,
   });
 
   Map<String, dynamic> toJson() => {
@@ -34,6 +38,7 @@ class VaultConfig {
         'recoveryWrappedKeyB64': recoveryWrappedKeyB64,
         'recoveryNonceB64': recoveryNonceB64,
         'recoveryMacB64': recoveryMacB64,
+        'kdfIterations': kdfIterations,
       };
 
   factory VaultConfig.fromJson(Map<String, dynamic> json) => VaultConfig(
@@ -45,6 +50,7 @@ class VaultConfig {
         recoveryWrappedKeyB64: json['recoveryWrappedKeyB64'] as String,
         recoveryNonceB64: json['recoveryNonceB64'] as String,
         recoveryMacB64: json['recoveryMacB64'] as String,
+        kdfIterations: (json['kdfIterations'] as num?)?.toInt() ?? 30000,
       );
 }
 
@@ -75,12 +81,10 @@ class VaultSetupResult {
 /// Client-side authenticated encryption engine for My Arc's Private Journal Vault.
 /// Uses AES-256-GCM + PBKDF2-HMAC-SHA256 (works identically on Android, Fedora Linux, and Web).
 class VaultCrypto {
+  /// Strong PBKDF2-HMAC-SHA256 cost for newly created vaults & encrypted sync envelopes.
+  static const int defaultIterations = 120000;
+
   static final _cipher = AesGcm.with256bits();
-  static final _kdf = Pbkdf2(
-    macAlgorithm: Hmac.sha256(),
-    iterations: 30000,
-    bits: 256,
-  );
   static final _rng = Random.secure();
 
   static List<int> _randomBytes(int length) =>
@@ -92,8 +96,17 @@ class VaultCrypto {
     return 'ARC-${block()}-${block()}-${block()}-${block()}';
   }
 
-  static Future<SecretKey> _deriveWrappingKey(String secret, List<int> salt) {
-    return _kdf.deriveKey(
+  static Future<SecretKey> _deriveWrappingKey(
+    String secret,
+    List<int> salt, {
+    required int iterations,
+  }) {
+    final kdf = Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: iterations,
+      bits: 256,
+    );
+    return kdf.deriveKey(
       secretKey: SecretKey(utf8.encode(secret.trim())),
       nonce: salt,
     );
@@ -101,13 +114,17 @@ class VaultCrypto {
 
   /// Creates a brand-new 256-bit vault key, wraps it with both the user's passphrase
   /// and a generated one-time Recovery Key.
-  static Future<VaultSetupResult> createVault(String passphrase) async {
+  static Future<VaultSetupResult> createVault(
+    String passphrase, {
+    int iterations = defaultIterations,
+  }) async {
     final rawVaultKey = _randomBytes(32);
     final vaultKey = SecretKey(rawVaultKey);
     final recoveryKey = _generateRecoveryKey();
 
     final passSalt = _randomBytes(16);
-    final passWrapKey = await _deriveWrappingKey(passphrase, passSalt);
+    final passWrapKey =
+        await _deriveWrappingKey(passphrase, passSalt, iterations: iterations);
     final passBox = await _cipher.encrypt(
       rawVaultKey,
       secretKey: passWrapKey,
@@ -115,7 +132,8 @@ class VaultCrypto {
     );
 
     final recSalt = _randomBytes(16);
-    final recWrapKey = await _deriveWrappingKey(recoveryKey, recSalt);
+    final recWrapKey =
+        await _deriveWrappingKey(recoveryKey, recSalt, iterations: iterations);
     final recBox = await _cipher.encrypt(
       rawVaultKey,
       secretKey: recWrapKey,
@@ -131,6 +149,7 @@ class VaultCrypto {
       recoveryWrappedKeyB64: base64Encode(recBox.cipherText),
       recoveryNonceB64: base64Encode(recBox.nonce),
       recoveryMacB64: base64Encode(recBox.mac.bytes),
+      kdfIterations: iterations,
     );
 
     return VaultSetupResult(
@@ -146,7 +165,11 @@ class VaultCrypto {
     // 1. Try Master Passphrase
     try {
       final salt = base64Decode(config.passphraseSaltB64);
-      final wrapKey = await _deriveWrappingKey(inputSecret, salt);
+      final wrapKey = await _deriveWrappingKey(
+        inputSecret,
+        salt,
+        iterations: config.kdfIterations,
+      );
       final box = SecretBox(
         base64Decode(config.passphraseWrappedKeyB64),
         nonce: base64Decode(config.passphraseNonceB64),
@@ -161,7 +184,11 @@ class VaultCrypto {
     // 2. Try Recovery Key (case-insensitive)
     try {
       final salt = base64Decode(config.recoverySaltB64);
-      final wrapKey = await _deriveWrappingKey(inputSecret.trim().toUpperCase(), salt);
+      final wrapKey = await _deriveWrappingKey(
+        inputSecret.trim().toUpperCase(),
+        salt,
+        iterations: config.kdfIterations,
+      );
       final box = SecretBox(
         base64Decode(config.recoveryWrappedKeyB64),
         nonce: base64Decode(config.recoveryNonceB64),

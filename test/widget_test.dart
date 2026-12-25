@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_arc/models/task_item.dart';
 import 'package:my_arc/services/nlp_parser.dart';
+import 'package:my_arc/services/sync_crypto.dart';
 import 'package:my_arc/services/sync_engine.dart';
 import 'package:my_arc/services/time_format.dart';
 import 'package:my_arc/services/vault_crypto.dart';
@@ -92,6 +93,48 @@ void main() {
       // Reject wrong passphrase
       final wrong = await VaultCrypto.unlockVault(setup.config, 'wrong-password');
       expect(wrong, isNull);
+    });
+
+    test('supports legacy v1 VaultConfig JSON without kdfIterations field', () async {
+      final legacySetup = await VaultCrypto.createVault('legacy-pass', iterations: 30000);
+      final legacyJson = legacySetup.config.toJson()..remove('kdfIterations');
+      final parsed = VaultConfig.fromJson(legacyJson);
+      expect(parsed.kdfIterations, 30000);
+      final unlocked = await VaultCrypto.unlockVault(parsed, 'legacy-pass');
+      expect(unlocked, isNotNull);
+    });
+  });
+
+  group('SyncEnvelope (Full-Snapshot End-to-End Encryption)', () {
+    test('seals and opens full snapshot, hiding all tasks/habits/prayers from Drive', () async {
+      final setup = await VaultCrypto.createVault('sync-passphrase-123');
+      final snapshot = {
+        'app': 'My Arc',
+        'tasks': [
+          {'id': 't1', 'title': 'Secret medical appointment'}
+        ],
+        'habits': [
+          {'id': 'h1', 'title': 'Quran'}
+        ],
+      };
+
+      final envelope = await SyncEnvelope.seal(snapshot, setup.vaultKey, setup.config);
+      expect(envelope['format'], 'my_arc_sync');
+      expect(SyncEnvelope.schemaOf(envelope), SyncEngine.schemaVersion);
+      expect(envelope.toString().contains('Secret medical appointment'), isFalse);
+
+      // Unlock on a second device with passphrase
+      final remoteCfg = SyncEnvelope.configOf(envelope);
+      final unlockedKey = await VaultCrypto.unlockVault(remoteCfg, 'sync-passphrase-123');
+      expect(unlockedKey, isNotNull);
+
+      final opened = await SyncEnvelope.open(envelope, unlockedKey!);
+      expect(opened, isNotNull);
+      expect((opened!['tasks'] as List).first['title'], 'Secret medical appointment');
+
+      // Wrong key cannot decrypt
+      final other = await VaultCrypto.createVault('different-passphrase');
+      expect(await SyncEnvelope.open(envelope, other.vaultKey), isNull);
     });
   });
 
