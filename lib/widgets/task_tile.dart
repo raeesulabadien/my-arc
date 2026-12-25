@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../models/focus_session.dart';
 import '../models/task_item.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'arc_toast.dart';
 import 'attachment_chips.dart';
 import 'item_detail_sheet.dart';
 
-/// Clean Things 3 / Linear task row designed to sit seamlessly inside an ArcSectionCard.
+/// Clean, tactile Things 3 × Linear task row with generous mobile touch targets,
+/// animated checkbox feedback, and smart Undo toast (including recurring task next-day scheduling).
 class TaskTile extends StatelessWidget {
   final TaskItem task;
   final bool emphasizeHighlight;
@@ -17,6 +20,38 @@ class TaskTile extends StatelessWidget {
     required this.task,
     this.emphasizeHighlight = false,
   });
+
+  String _formatNextDue(DateTime nextDue) {
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+    if (nextDue.year == tomorrow.year &&
+        nextDue.month == tomorrow.month &&
+        nextDue.day == tomorrow.day) {
+      return 'tomorrow';
+    }
+    return DateFormat('EEE, MMM d').format(nextDue);
+  }
+
+  Future<void> _handleToggle(BuildContext context, AppState state) async {
+    final res = await state.toggleTaskCompletion(task.id);
+    if (!context.mounted) return;
+    if (res.completed) {
+      final msg = res.nextDueDate != null
+          ? 'Done · Repeats ${_formatNextDue(res.nextDueDate!)}'
+          : 'Completed';
+      ArcToast.show(
+        context,
+        msg,
+        icon: res.nextDueDate != null ? Icons.repeat_rounded : Icons.check_circle_rounded,
+        accent: ArcColors.emerald,
+        actionLabel: 'Undo',
+        onAction: () => state.undoTaskCompletion(
+          task.id,
+          spawnedNextId: res.spawnedNextId,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,48 +65,60 @@ class TaskTile extends StatelessWidget {
       direction: DismissDirection.endToStart,
       background: Container(
         alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        color: ArcColors.coral.withValues(alpha: 0.14),
-        child: const Icon(Icons.delete_outline_rounded, color: ArcColors.coral),
+        padding: const EdgeInsets.only(right: 22),
+        color: ArcColors.coral.withValues(alpha: 0.16),
+        child: const Icon(Icons.delete_outline_rounded, color: ArcColors.coral, size: 22),
       ),
       onDismissed: (_) => state.deleteTask(task.id),
       child: Material(
         color: emphasizeHighlight
-            ? ArcColors.amber.withValues(alpha: theme.brightness == Brightness.dark ? 0.045 : 0.04)
+            ? ArcColors.amber.withValues(alpha: theme.brightness == Brightness.dark ? 0.05 : 0.045)
             : Colors.transparent,
         child: InkWell(
           onTap: () => showTaskDetailSheet(context, task),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Tactile checkbox
-                    InkWell(
-                      onTap: () => state.toggleTaskCompletion(task.id),
-                      borderRadius: BorderRadius.circular(7),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 150),
-                        width: 20,
-                        height: 20,
-                        decoration: BoxDecoration(
-                          color: task.isCompleted ? projColor : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: task.isCompleted ? projColor : projColor.withValues(alpha: 0.7),
-                            width: 1.7,
+                    // Generous tactile checkbox target
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _handleToggle(context, state),
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 14, top: 2, bottom: 2),
+                        child: AnimatedContainer(
+                          duration: state.animDuration(const Duration(milliseconds: 180)),
+                          curve: Curves.easeOutBack,
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: task.isCompleted ? projColor : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: task.isCompleted
+                                  ? projColor
+                                  : projColor.withValues(alpha: 0.72),
+                              width: 1.9,
+                            ),
+                          ),
+                          child: AnimatedScale(
+                            scale: task.isCompleted ? 1.0 : 0.0,
+                            duration: state.animDuration(const Duration(milliseconds: 160)),
+                            child: const Icon(
+                              Icons.check_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
-                        child: task.isCompleted
-                            ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
-                            : null,
                       ),
                     ),
-                    const SizedBox(width: 12),
 
-                    // Title & subtle metadata
+                    // Title & clean metadata
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -86,7 +133,7 @@ class TaskTile extends StatelessWidget {
                                   : theme.textTheme.bodyLarge?.color,
                             ),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 5),
                           Wrap(
                             spacing: 10,
                             runSpacing: 4,
@@ -97,8 +144,8 @@ class TaskTile extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.schedule_rounded,
-                                        size: 11.5, color: theme.textTheme.bodySmall?.color),
-                                    const SizedBox(width: 3),
+                                        size: 13, color: theme.textTheme.bodySmall?.color),
+                                    const SizedBox(width: 4),
                                     Text(task.formattedTime!, style: theme.textTheme.bodySmall),
                                   ],
                                 ),
@@ -107,8 +154,8 @@ class TaskTile extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     const Icon(Icons.repeat_rounded,
-                                        size: 11.5, color: ArcColors.emerald),
-                                    const SizedBox(width: 3),
+                                        size: 13, color: ArcColors.emerald),
+                                    const SizedBox(width: 4),
                                     Text(
                                       task.recurrenceLabel,
                                       style: theme.textTheme.bodySmall
@@ -120,14 +167,14 @@ class TaskTile extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Container(
-                                    width: 6.5,
-                                    height: 6.5,
+                                    width: 7,
+                                    height: 7,
                                     decoration: BoxDecoration(
                                       color: projColor,
                                       shape: BoxShape.circle,
                                     ),
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 5),
                                   Text(projLabel, style: theme.textTheme.bodySmall),
                                 ],
                               ),
@@ -138,6 +185,7 @@ class TaskTile extends StatelessWidget {
                     ),
 
                     if (!task.isCompleted) ...[
+                      const SizedBox(width: 6),
                       Tooltip(
                         message: 'Just 5 minutes — start momentum timer',
                         child: InkWell(
@@ -145,22 +193,22 @@ class TaskTile extends StatelessWidget {
                             task: task,
                             mode: FocusMode.fiveMin,
                           ),
-                          borderRadius: BorderRadius.circular(7),
+                          borderRadius: BorderRadius.circular(9),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
                             decoration: BoxDecoration(
-                              color: ArcColors.amber.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(7),
+                              color: ArcColors.amber.withValues(alpha: 0.13),
+                              borderRadius: BorderRadius.circular(9),
                             ),
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.play_arrow_rounded, size: 13, color: ArcColors.amber),
-                                SizedBox(width: 1),
+                                Icon(Icons.bolt_rounded, size: 14, color: ArcColors.amber),
+                                SizedBox(width: 2),
                                 Text(
                                   '5m',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                     color: ArcColors.amber,
                                   ),
@@ -173,7 +221,7 @@ class TaskTile extends StatelessWidget {
                       const SizedBox(width: 2),
                       IconButton(
                         onPressed: () => state.toggleHighlight(task.id),
-                        iconSize: 17,
+                        iconSize: 20,
                         visualDensity: VisualDensity.compact,
                         tooltip: task.isHighlight ? 'Remove Highlight' : 'Pin as Daily Highlight',
                         icon: Icon(
@@ -188,9 +236,9 @@ class TaskTile extends StatelessWidget {
                 ),
 
                 if (task.attachments.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Padding(
-                    padding: const EdgeInsets.only(left: 32),
+                    padding: const EdgeInsets.only(left: 38),
                     child: AttachmentChips(attachments: task.attachments),
                   ),
                 ],

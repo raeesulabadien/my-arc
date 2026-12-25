@@ -1,10 +1,15 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_arc/models/task_item.dart';
+import 'package:my_arc/services/local_store.dart';
 import 'package:my_arc/services/nlp_parser.dart';
+import 'package:my_arc/services/sound_service.dart';
 import 'package:my_arc/services/sync_crypto.dart';
 import 'package:my_arc/services/sync_engine.dart';
 import 'package:my_arc/services/time_format.dart';
 import 'package:my_arc/services/vault_crypto.dart';
+import 'package:my_arc/state/app_state.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('NlpTaskParser', () {
@@ -192,6 +197,60 @@ void main() {
       final restoredJournal = restored['encryptedJournal'] as List;
       expect(restoredJournal.length, 1);
       expect(restoredJournal.first['ciphertextB64'], 'encrypted_voice_and_text_blob');
+    });
+  });
+
+  group('Recurring Tasks & Today Calm List', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      SoundService.enabled = false;
+    });
+
+    test('completing a daily recurring task removes it from Today and schedules tomorrow', () async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final tomorrow = today.add(const Duration(days: 1));
+      final threeDaysAgo = today.subtract(const Duration(days: 3));
+
+      // Even an overdue daily task advances to tomorrow (not 2 days ago!)
+      final overdueDaily = TaskItem(
+        id: 'rec_1',
+        title: 'Read 10 pages',
+        dueDate: threeDaysAgo,
+        recurrence: TaskRecurrence.daily,
+        createdAt: now.toUtc(),
+        updatedAt: now.toUtc(),
+      );
+      expect(overdueDaily.nextRecurringDueDate(referenceNow: now), tomorrow);
+
+      final store = LocalStore();
+      final state = AppState(store);
+      await state.init();
+      SoundService.enabled = false;
+
+      final added = await state.addTaskFromParsed(
+        NlpTaskParser.parse('Morning walk every day #personal'),
+      );
+      expect(state.todayTasks.any((t) => t.id == added.id), isTrue);
+
+      final res = await state.toggleTaskCompletion(added.id);
+      expect(res.completed, isTrue);
+      expect(res.nextDueDate, tomorrow);
+      expect(res.spawnedNextId, isNotNull);
+
+      // Completed task and tomorrow's occurrence are BOTH off Today's active list
+      expect(state.todayTasks.any((t) => t.title == 'Morning walk'), isFalse);
+      // Tomorrow's occurrence appears in Upcoming
+      expect(state.upcomingTasks.any((t) => t.id == res.spawnedNextId), isTrue);
+      // Completed record is tracked for Daily Arc % & collapsed Completed drawer
+      expect(state.completedTodayFiltered.any((t) => t.id == added.id), isTrue);
+
+      // Undo restores active task cleanly and removes the spawned tomorrow copy
+      await state.undoTaskCompletion(added.id, spawnedNextId: res.spawnedNextId);
+      expect(state.todayTasks.any((t) => t.id == added.id), isTrue);
+      expect(state.upcomingTasks.any((t) => t.id == res.spawnedNextId), isFalse);
     });
   });
 }

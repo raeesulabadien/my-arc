@@ -345,29 +345,31 @@ class _HabitCard extends StatelessWidget {
           // Progress summary + crisp bar
           Row(
             children: [
-              Text(
-                'Today: ${_fmtNum(todayVal)} ${habit.unit}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  'Today: ${_fmtNum(todayVal)} ${habit.unit}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-              const Spacer(),
-              if (habit.type == HabitType.quranPara)
-                Text(
-                  '${_fmtNum(totalVal)} / 30 Paras',
-                  style: theme.textTheme.bodySmall,
-                )
-              else if (habit.type == HabitType.bookPages && habit.totalBookPages > 0)
-                Text(
-                  '${totalVal.round()} / ${habit.totalBookPages} pages',
-                  style: theme.textTheme.bodySmall,
-                )
-              else
-                Text(
-                  'Goal: ${_fmtNum(habit.dailyGoal)} ${habit.unit}',
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  habit.type == HabitType.quranPara
+                      ? '${_fmtNum(totalVal)} / 30 Paras'
+                      : (habit.type == HabitType.bookPages && habit.totalBookPages > 0
+                          ? '${totalVal.round()} / ${habit.totalBookPages} pages'
+                          : 'Goal: ${_fmtNum(habit.dailyGoal)} ${habit.unit}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
                   style: theme.textTheme.bodySmall,
                 ),
+              ),
             ],
           ),
           const SizedBox(height: 6),

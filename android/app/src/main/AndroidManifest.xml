@@ -30,13 +30,35 @@
         <receiver
             android:name=".MyArcWidgetProvider"
             android:exported="true"
-            android:label="My Arc Today">
+            android:label="My Arc • Today Dashboard">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/my_arc_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".MyArcMiniWidgetProvider"
+            android:exported="true"
+            android:label="My Arc • Daily Ring">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/my_arc_widget_mini_info" />
+        </receiver>
+        <receiver
+            android:name=".MyArcQuickBarWidgetProvider"
+            android:exported="true"
+            android:label="My Arc • Quick Strip">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/my_arc_widget_quickbar_info" />
         </receiver>
 
         <!-- Don't delete the meta-data below.

@@ -1,12 +1,24 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+/// Thrown when Google Drive returns HTTP 401 so the caller can refresh the token once and retry.
+class DriveUnauthorizedException implements Exception {
+  const DriveUnauthorizedException();
+}
+
 /// Conflict-free Last-Write-Wins (LWW) record merge engine + Google Drive `drive.appdata` sync client.
 /// Merges offline edits from Android, Windows, and Linux per-UUID using UTC `updatedAt` timestamps
 /// so neither device ever overwrites the other's work.
 class SyncEngine {
   static const String syncFileName = 'my_arc_sync_v2.json';
   static const int schemaVersion = 2;
+
+  static String? _cachedFileId;
+
+  /// Clears cached Drive file ID (call on sign-out / account switch).
+  static void clearCache() {
+    _cachedFileId = null;
+  }
 
   /// Merges two lists of JSON records by `id`, keeping whichever has the newer `updatedAt`.
   static List<Map<String, dynamic>> mergeById(
@@ -94,26 +106,41 @@ class SyncEngine {
 
   /// Finds the sync file inside the app's hidden Drive `appDataFolder` (invisible to the user's
   /// normal Drive and to every other app).
-  static Future<String?> _findDriveFileId(String accessToken) async {
+  static Future<String?> _findDriveFileId(String accessToken, {bool useCache = true}) async {
+    if (useCache && _cachedFileId != null) return _cachedFileId;
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
       'q': "name = '$syncFileName' and trashed = false",
       'fields': 'files(id, name, modifiedTime)',
       'spaces': 'appDataFolder',
     });
-    final res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 30));
+    final res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 25));
+    if (res.statusCode == 401) throw const DriveUnauthorizedException();
     // Never treat an API failure as "no remote file" - that would overwrite remote data.
     if (res.statusCode != 200) throw Exception('Drive lookup failed (${res.statusCode})');
     final files = (jsonDecode(res.body)['files'] as List<dynamic>? ?? const []);
-    if (files.isEmpty) return null;
-    return files.first['id'] as String?;
+    if (files.isEmpty) {
+      _cachedFileId = null;
+      return null;
+    }
+    _cachedFileId = files.first['id'] as String?;
+    return _cachedFileId;
   }
 
   /// Downloads the encrypted envelope, or null if none exists yet.
   static Future<Map<String, dynamic>?> fetchRemoteEnvelope(String accessToken) async {
-    final fileId = await _findDriveFileId(accessToken);
+    var fileId = await _findDriveFileId(accessToken, useCache: true);
     if (fileId == null) return null;
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
-    final res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 60));
+    var res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 45));
+    if (res.statusCode == 404) {
+      // Cached file id was deleted remotely — re-query Drive cleanly.
+      _cachedFileId = null;
+      fileId = await _findDriveFileId(accessToken, useCache: false);
+      if (fileId == null) return null;
+      final retryUri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
+      res = await http.get(retryUri, headers: _auth(accessToken)).timeout(const Duration(seconds: 45));
+    }
+    if (res.statusCode == 401) throw const DriveUnauthorizedException();
     if (res.statusCode != 200) throw Exception('Drive download failed (${res.statusCode})');
     final decoded = jsonDecode(utf8.decode(res.bodyBytes));
     if (decoded is! Map<String, dynamic> || decoded['format'] != 'my_arc_sync') {
@@ -122,9 +149,9 @@ class SyncEngine {
     return decoded;
   }
 
-  /// Creates or updates the encrypted envelope in `appDataFolder`.
+  /// Creates or updates the encrypted envelope in `appDataFolder` (uses cached fileId for 2x speed).
   static Future<bool> uploadEnvelope(String accessToken, Map<String, dynamic> envelope) async {
-    final existingId = await _findDriveFileId(accessToken);
+    final existingId = await _findDriveFileId(accessToken, useCache: true);
     final bodyBytes = utf8.encode(jsonEncode(envelope));
 
     if (existingId != null) {
@@ -134,8 +161,11 @@ class SyncEngine {
           .patch(uri,
               headers: {..._auth(accessToken), 'Content-Type': 'application/json'},
               body: bodyBytes)
-          .timeout(const Duration(seconds: 60));
-      return res.statusCode >= 200 && res.statusCode < 300;
+          .timeout(const Duration(seconds: 45));
+      if (res.statusCode == 401) throw const DriveUnauthorizedException();
+      if (res.statusCode >= 200 && res.statusCode < 300) return true;
+      if (res.statusCode != 404) return false;
+      _cachedFileId = null; // 404 -> recreate below
     }
     const boundary = 'my_arc_sync_boundary';
     final meta = jsonEncode({
@@ -155,7 +185,15 @@ class SyncEngine {
         .post(uri,
             headers: {..._auth(accessToken), 'Content-Type': 'multipart/related; boundary=$boundary'},
             body: utf8.encode(body))
-        .timeout(const Duration(seconds: 60));
-    return res.statusCode >= 200 && res.statusCode < 300;
+        .timeout(const Duration(seconds: 45));
+    if (res.statusCode == 401) throw const DriveUnauthorizedException();
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      try {
+        final created = jsonDecode(res.body) as Map<String, dynamic>;
+        _cachedFileId = created['id'] as String?;
+      } catch (_) {}
+      return true;
+    }
+    return false;
   }
 }

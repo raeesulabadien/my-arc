@@ -24,6 +24,7 @@ class TodayScreen extends StatefulWidget {
 
 class _TodayScreenState extends State<TodayScreen> {
   _TaskScope _taskScope = _TaskScope.today;
+  bool _showCompleted = false;
 
   String _greeting() {
     final hour = DateTime.now().hour;
@@ -42,19 +43,25 @@ class _TodayScreenState extends State<TodayScreen> {
     final displayedTasks = switch (_taskScope) {
       _TaskScope.today => state.todayTasks,
       _TaskScope.upcoming => state.upcomingTasks,
-      _TaskScope.all => state.allFilteredTasks,
+      _TaskScope.all => state.allFilteredTasks.where((t) => !t.isCompleted).toList(),
     };
-    final completedCount = state.completedToday.length;
+    final completedTodayList = state.completedTodayFiltered;
+    final totalCompletedCount = state.completedToday.length;
     final focusMins = state.todayFocusMinutes;
     final prayedCount = state.prayedCountFor(today);
     final todayStr = DateFormat('EEEE, MMM d').format(today);
     final activeFilter = state.selectedProjectFilter;
 
+    // Build prayer status map for the integrated hero card strip
+    final prayerMap = <String, PrayerStatus>{
+      for (final name in state.prayerTimes.keys) name: state.prayerStatusFor(today, name),
+    };
+
     return ArcPageScroll(
       children: [
-        // Header
+        // 1. Clean, Uncluttered Header
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
               child: Column(
@@ -62,36 +69,67 @@ class _TodayScreenState extends State<TodayScreen> {
                 children: [
                   Text(todayStr.toUpperCase(), style: theme.textTheme.labelMedium),
                   const SizedBox(height: 4),
-                  Text('${_greeting()}, ${state.userName}',
-                      style: theme.textTheme.headlineMedium),
+                  Text(
+                    '${_greeting()}, ${state.userName}',
+                    style: theme.textTheme.headlineMedium,
+                  ),
                 ],
               ),
             ),
-            OutlinedButton.icon(
-              onPressed: () => showEveningShutdownSheet(context),
-              icon: const Icon(Icons.nights_stay_rounded, size: 15, color: ArcColors.violet),
-              label: const Text('Shutdown', style: TextStyle(fontSize: 13)),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: theme.colorScheme.onSurface,
-                side: BorderSide(color: theme.colorScheme.outline),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            const SizedBox(width: 8),
+            if (state.googleConnected)
+              Tooltip(
+                message: state.isSyncing ? 'Syncing with Google Drive...' : 'Sync with Google Drive',
+                child: IconButton.outlined(
+                  onPressed: state.isSyncing
+                      ? null
+                      : () async {
+                          final res = await state.syncWithGoogleDrive();
+                          if (context.mounted) {
+                            ArcToast.show(context, res.message, icon: Icons.cloud_done_rounded);
+                          }
+                        },
+                  style: IconButton.styleFrom(
+                    side: BorderSide(color: theme.colorScheme.outline),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: state.isSyncing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_done_rounded, size: 19, color: ArcColors.emerald),
+                ),
+              ),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'Evening Shutdown',
+              child: IconButton.outlined(
+                onPressed: () => showEveningShutdownSheet(context),
+                style: IconButton.styleFrom(
+                  side: BorderSide(color: theme.colorScheme.outline),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: const Icon(Icons.nights_stay_rounded, size: 19, color: ArcColors.violet),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
 
-        // Signature Daily Arc Progress Gauge (Total Day stats only)
+        // 2. Unified Arc Hero Card (Daily Ring + Metrics + 1-Tap Namaz)
         DailyArcGauge(
           progress: state.todayArcProgress,
-          tasksDone: completedCount,
+          tasksDone: totalCompletedCount,
           prayersDone: prayedCount,
           focusMinutes: focusMins,
+          prayerStatuses: prayerMap,
+          onTogglePrayer: (name) => state.cyclePrayerStatus(today, name),
         ),
         const SizedBox(height: 18),
 
-        // Customizable Project Filter Strip
+        // 3. Slim Project Filter Pills
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -112,15 +150,18 @@ class _TodayScreenState extends State<TodayScreen> {
               ),
               InkWell(
                 onTap: () => _quickAddProjectDialog(context),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: theme.colorScheme.outline),
                   ),
-                  child: Icon(Icons.add_rounded,
-                      size: 15, color: theme.textTheme.bodySmall?.color),
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 16,
+                    color: theme.textTheme.bodySmall?.color,
+                  ),
                 ),
               ),
             ],
@@ -128,97 +169,49 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         const SizedBox(height: 24),
 
-        // Section 1: Namaz 1-Tap Strip
-        ArcSectionHeader(
-          title: 'NAMAZ',
-          icon: Icons.mosque_outlined,
-          iconColor: ArcColors.emerald,
-          count: prayedCount,
-        ),
-        ArcSectionCard(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: state.prayerTimes.entries.map((entry) {
-              final status = state.prayerStatusFor(today, entry.key);
-              final done = status.isCompleted;
-              return Expanded(
-                child: InkWell(
-                  onTap: () => state.cyclePrayerStatus(today, entry.key),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Column(
-                      children: [
-                        Text(
-                          entry.key,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: done
-                                ? ArcColors.emerald
-                                : theme.textTheme.bodySmall?.color,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Container(
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: done
-                                ? ArcColors.emerald.withValues(alpha: 0.18)
-                                : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                          ),
-                          child: Icon(
-                            done ? Icons.check_rounded : Icons.circle_outlined,
-                            size: 13,
-                            color: done
-                                ? ArcColors.emerald
-                                : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.5),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 26),
-
-        // Section 2: Daily Highlights
+        // 4. Daily Highlights (calm 1-line hint when empty, rich card when pinned)
         ArcSectionHeader(
           title: 'DAILY HIGHLIGHTS',
           icon: Icons.star_rounded,
           iconColor: ArcColors.amber,
           count: highlights.length,
         ),
-        if (highlights.isEmpty)
-          ArcSectionCard(
-            padding: const EdgeInsets.all(14),
-            child: Text(
-              'Star a task to pin 1–3 main quests for today.',
-              style: theme.textTheme.bodySmall,
-            ),
-          )
-        else
-          ArcSectionCard(
-            child: Column(
-              children: highlights.asMap().entries.map((e) {
-                return Column(
-                  children: [
-                    if (e.key > 0) const Divider(height: 1),
-                    TaskTile(task: e.value, emphasizeHighlight: true),
-                  ],
-                );
-              }).toList(),
-            ),
-          ),
+        AnimatedSwitcher(
+          duration: state.animDuration(const Duration(milliseconds: 220)),
+          child: highlights.isEmpty
+              ? Container(
+                  key: const ValueKey('no-highlights'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  child: Text(
+                    'Star 1–3 key tasks to lock in today’s main focus.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                )
+              : ArcSectionCard(
+                  key: const ValueKey('has-highlights'),
+                  child: Column(
+                    children: highlights.asMap().entries.map((e) {
+                      return Column(
+                        children: [
+                          if (e.key > 0) const Divider(height: 1),
+                          TaskTile(task: e.value, emphasizeHighlight: true),
+                        ],
+                      );
+                    }).toList(),
+                  ),
+                ),
+        ),
 
-        // Section 3: Schedule (Calendar Events)
+        // 5. Schedule (shown only when there are events today)
         if (events.isNotEmpty) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 24),
           ArcSectionHeader(
             title: 'SCHEDULE',
             icon: Icons.event_rounded,
@@ -244,47 +237,22 @@ class _TodayScreenState extends State<TodayScreen> {
           ),
         ],
 
-        const SizedBox(height: 26),
+        const SizedBox(height: 24),
 
-        // Section 4: Tasks (with Today | Upcoming | All scope pills + Clear Done)
+        // 6. Active Tasks (recurring & completed tasks vanish immediately to stay calm)
         ArcSectionHeader(
           title: 'TASKS',
           icon: Icons.check_circle_outline_rounded,
           iconColor: ArcColors.sky,
           count: displayedTasks.length,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (completedCount > 0)
-                TextButton(
-                  onPressed: () async {
-                    final count = await state.clearCompletedTasks();
-                    if (context.mounted && count > 0) {
-                      ArcToast.show(
-                        context,
-                        'Cleared $count completed',
-                        icon: Icons.cleaning_services_rounded,
-                        accent: ArcColors.emerald,
-                      );
-                    }
-                  },
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  child: Text(
-                    'Clear done ($completedCount)',
-                    style: TextStyle(color: theme.textTheme.bodySmall?.color),
-                  ),
-                ),
-              TextButton(
-                onPressed: () => showQuickAddSheet(context),
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                child: const Text('+ Task'),
-              ),
-            ],
+          trailing: TextButton(
+            onPressed: () => showQuickAddSheet(context),
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            child: const Text('+ Task'),
           ),
         ),
-        // Task scope switcher: Today | Upcoming | All
         Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 12),
           child: Row(
             children: [
               _ScopePill(
@@ -295,6 +263,7 @@ class _TodayScreenState extends State<TodayScreen> {
               const SizedBox(width: 6),
               _ScopePill(
                 label: 'Upcoming',
+                count: state.upcomingTasks.length,
                 selected: _taskScope == _TaskScope.upcoming,
                 onTap: () => setState(() => _taskScope = _TaskScope.upcoming),
               ),
@@ -307,39 +276,139 @@ class _TodayScreenState extends State<TodayScreen> {
             ],
           ),
         ),
-        if (displayedTasks.isEmpty)
-          ArcSectionCard(
-            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-            child: Column(
-              children: [
-                Text(
-                  _taskScope == _TaskScope.upcoming
-                      ? 'Nothing upcoming yet.'
-                      : 'Clear and calm.',
-                  style: theme.textTheme.titleMedium,
+        AnimatedSwitcher(
+          duration: state.animDuration(const Duration(milliseconds: 200)),
+          child: displayedTasks.isEmpty
+              ? ArcSectionCard(
+                  key: ValueKey('empty-$_taskScope'),
+                  padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 18),
+                  child: Column(
+                    children: [
+                      Icon(
+                        _taskScope == _TaskScope.upcoming
+                            ? Icons.event_available_rounded
+                            : Icons.auto_awesome_rounded,
+                        size: 26,
+                        color: ArcColors.emerald.withValues(alpha: 0.8),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        _taskScope == _TaskScope.upcoming
+                            ? 'Nothing upcoming yet.'
+                            : 'All clear for now.',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Tap + or press Ctrl+K whenever something comes up.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                )
+              : ArcSectionCard(
+                  key: ValueKey('list-$_taskScope-${displayedTasks.length}'),
+                  child: Column(
+                    children: displayedTasks.asMap().entries.map((e) {
+                      return Column(
+                        children: [
+                          if (e.key > 0) const Divider(height: 1),
+                          TaskTile(task: e.value),
+                        ],
+                      );
+                    }).toList(),
+                  ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'Tap + or press Ctrl+K to add a task or event.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall,
+        ),
+
+        // 7. Completed Today — HIDDEN by default behind a sleek collapsible drawer
+        if (completedTodayList.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          InkWell(
+            onTap: () => setState(() => _showCompleted = !_showCompleted),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.035),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: theme.colorScheme.outline.withValues(alpha: 0.6),
                 ),
-              ],
-            ),
-          )
-        else
-          ArcSectionCard(
-            child: Column(
-              children: displayedTasks.asMap().entries.map((e) {
-                return Column(
-                  children: [
-                    if (e.key > 0) const Divider(height: 1),
-                    TaskTile(task: e.value),
-                  ],
-                );
-              }).toList(),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.check_circle_rounded, size: 17, color: ArcColors.emerald),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'Completed today (${completedTodayList.length})',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (_showCompleted)
+                    GestureDetector(
+                      onTap: () async {
+                        final count = await state.clearCompletedTasks();
+                        if (context.mounted && count > 0) {
+                          setState(() => _showCompleted = false);
+                          ArcToast.show(
+                            context,
+                            'Cleared $count completed',
+                            icon: Icons.cleaning_services_rounded,
+                            accent: ArcColors.emerald,
+                          );
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        child: Text(
+                          'Clear',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: ArcColors.coral,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  AnimatedRotation(
+                    turns: _showCompleted ? 0.5 : 0.0,
+                    duration: state.animDuration(const Duration(milliseconds: 180)),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: theme.textTheme.bodySmall?.color,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+          AnimatedSize(
+            duration: state.animDuration(const Duration(milliseconds: 220)),
+            curve: Curves.easeOutCubic,
+            child: _showCompleted
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: ArcSectionCard(
+                      child: Column(
+                        children: completedTodayList.asMap().entries.map((e) {
+                          return Column(
+                            children: [
+                              if (e.key > 0) const Divider(height: 1),
+                              TaskTile(task: e.value),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
       ],
     );
   }
@@ -347,60 +416,68 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _quickAddProjectDialog(BuildContext context) async {
     final nameCtrl = TextEditingController();
     var selectedColor = ProjectTag.paletteChoices.first;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('New Project / Area'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(hintText: 'e.g. Fitness, University'),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: ProjectTag.paletteChoices.map((c) {
-                  final sel = c == selectedColor;
-                  return GestureDetector(
-                    onTap: () => setLocal(() => selectedColor = c),
-                    child: Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: Color(c),
-                        shape: BoxShape.circle,
-                        border: sel ? Border.all(color: Colors.white, width: 2.5) : null,
+    final bool? ok;
+    try {
+      ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('New Project / Area'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(hintText: 'e.g. Fitness, University'),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: ProjectTag.paletteChoices.map((c) {
+                    final sel = c == selectedColor;
+                    return GestureDetector(
+                      onTap: () => setLocal(() => selectedColor = c),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: Color(c),
+                          shape: BoxShape.circle,
+                          border: sel ? Border.all(color: Colors.white, width: 2.5) : null,
+                        ),
                       ),
-                    ),
-                  );
-                }).toList(),
-              ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
-          ],
         ),
-      ),
-    );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty && context.mounted) {
-      await context.read<AppState>().addProject(nameCtrl.text, selectedColor);
+      );
+      if (ok == true && nameCtrl.text.trim().isNotEmpty && context.mounted) {
+        await context.read<AppState>().addProject(nameCtrl.text, selectedColor);
+      }
+    } finally {
+      nameCtrl.dispose();
     }
   }
 }
 
 class _ScopePill extends StatelessWidget {
   final String label;
+  final int? count;
   final bool selected;
   final VoidCallback onTap;
 
   const _ScopePill({
     required this.label,
+    this.count,
     required this.selected,
     required this.onTap,
   });
@@ -410,24 +487,41 @@ class _ScopePill extends StatelessWidget {
     final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      borderRadius: BorderRadius.circular(10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
         decoration: BoxDecoration(
           color: selected
               ? theme.colorScheme.onSurface.withValues(alpha: 0.12)
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected
-                ? theme.colorScheme.onSurface
-                : theme.textTheme.bodySmall?.color,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? theme.colorScheme.onSurface
+                    : theme.textTheme.bodySmall?.color,
+              ),
+            ),
+            if (count != null && count! > 0) ...[
+              const SizedBox(width: 5),
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? ArcColors.sky : theme.textTheme.bodySmall?.color,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -451,27 +545,40 @@ class _ProjectFilterChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.only(right: 7),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7.5),
           decoration: BoxDecoration(
-            color: selected ? color.withValues(alpha: 0.14) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
+            color: selected ? color.withValues(alpha: 0.15) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: selected ? color.withValues(alpha: 0.55) : theme.colorScheme.outline,
             ),
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? color : theme.textTheme.bodySmall?.color,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (label != 'All') ...[
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? color : theme.textTheme.bodySmall?.color,
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -79,23 +79,36 @@ class TaskItem {
     }
   }
 
-  DateTime? nextRecurringDueDate() {
+  /// Computes the next occurrence date when a recurring task is completed.
+  /// Always advances from at least `today` so overdue daily tasks move cleanly
+  /// to tomorrow (instead of staying stuck in the past / Today).
+  DateTime? nextRecurringDueDate({DateTime? referenceNow}) {
     if (recurrence == TaskRecurrence.none) return null;
-    final base = dueDate ?? DateTime.now();
-    final d = DateTime(base.year, base.month, base.day);
+    final now = referenceNow ?? DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final due = dueDate != null
+        ? DateTime(dueDate!.year, dueDate!.month, dueDate!.day)
+        : today;
+    final base = due.isAfter(today) ? due : today;
+
     switch (recurrence) {
       case TaskRecurrence.daily:
-        return d.add(const Duration(days: 1));
+        return base.add(const Duration(days: 1));
       case TaskRecurrence.weekdays:
-        var next = d.add(const Duration(days: 1));
+        var next = base.add(const Duration(days: 1));
         while (next.weekday == DateTime.saturday || next.weekday == DateTime.sunday) {
           next = next.add(const Duration(days: 1));
         }
         return next;
       case TaskRecurrence.weekly:
-        return d.add(const Duration(days: 7));
+        return base.add(const Duration(days: 7));
       case TaskRecurrence.monthly:
-        return DateTime(d.year, d.month + 1, d.day);
+        final targetMonth = base.month + 1;
+        final targetYear = base.year + (targetMonth > 12 ? 1 : 0);
+        final normalizedMonth = targetMonth > 12 ? 1 : targetMonth;
+        final daysInTargetMonth = DateTime(targetYear, normalizedMonth + 1, 0).day;
+        final clampedDay = base.day > daysInTargetMonth ? daysInTargetMonth : base.day;
+        return DateTime(targetYear, normalizedMonth, clampedDay);
       case TaskRecurrence.none:
         return null;
     }

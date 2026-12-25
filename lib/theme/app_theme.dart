@@ -1,36 +1,42 @@
 import 'package:flutter/material.dart';
 
-/// Refined Things 3 × Linear palette — pure matte charcoal dark mode & clean alabaster light mode,
-/// with hairline borders and zero visual clutter.
+/// Refined Midnight Arc × Things 3 × Linear design system.
+/// Harmonizes directly with the My Arc emblem (deep obsidian-navy + luminous emerald/sky/amber arc)
+/// with generous, readable Android & Desktop typography and airy spacing.
 class ArcColors {
   static const emerald = Color(0xFF10B981);
-  static const sky = Color(0xFF0EA5E9);
+  static const sky = Color(0xFF38BDF8);
   static const amber = Color(0xFFF59E0B);
+  static const indigo = Color(0xFF6366F1);
   static const violet = Color(0xFF8B5CF6);
-  static const coral = Color(0xFFF43F5E);
+  static const coral = Color(0xFFFB7185);
   static const teal = Color(0xFF14B8A6);
 
-  // Light mode (clean warm-neutral alabaster)
-  static const lightCanvas = Color(0xFFF7F7F8);
-  static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceSubtle = Color(0xFFF0F0F2);
-  static const lightBorder = Color(0xFFE6E6E9);
-  static const lightTextPrimary = Color(0xFF121214);
-  static const lightTextSecondary = Color(0xFF71717A);
+  // Signature Arc gradient
+  static const arcGradient = [emerald, sky, amber];
 
-  // Dark mode (pure matte black & light-black charcoal — zero blue cast)
-  static const darkCanvas = Color(0xFF0A0A0B);
-  static const darkSurface = Color(0xFF131315);
-  static const darkSurfaceSubtle = Color(0xFF1B1B1E);
-  static const darkBorder = Color(0xFF232327);
-  static const darkTextPrimary = Color(0xFFF4F4F5);
-  static const darkTextSecondary = Color(0xFF9A9AA3);
+  // Light mode (crisp warm pearl + pure white elevated cards)
+  static const lightCanvas = Color(0xFFF5F7FB);
+  static const lightSurface = Color(0xFFFFFFFF);
+  static const lightSurfaceSubtle = Color(0xFFEDF1F7);
+  static const lightBorder = Color(0xFFE2E8F0);
+  static const lightTextPrimary = Color(0xFF0F172A);
+  static const lightTextSecondary = Color(0xFF64748B);
+
+  // Dark mode (deep midnight obsidian-navy matching the My Arc icon)
+  static const darkCanvas = Color(0xFF080B11);
+  static const darkSurface = Color(0xFF101521);
+  static const darkSurfaceSubtle = Color(0xFF171E2E);
+  static const darkBorder = Color(0xFF212A3E);
+  static const darkTextPrimary = Color(0xFFF8FAFC);
+  static const darkTextSecondary = Color(0xFF94A3B8);
 }
 
 class ArcTheme {
   static ThemeData light() {
     const colorScheme = ColorScheme.light(
       primary: ArcColors.lightTextPrimary,
+      onPrimary: Colors.white,
       secondary: ArcColors.emerald,
       tertiary: ArcColors.amber,
       surface: ArcColors.lightSurface,
@@ -38,42 +44,22 @@ class ArcTheme {
       outline: ArcColors.lightBorder,
     );
 
-    return ThemeData(
-      useMaterial3: true,
+    return _buildTheme(
       brightness: Brightness.light,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: ArcColors.lightCanvas,
-      dividerTheme: const DividerThemeData(
-        color: ArcColors.lightBorder,
-        thickness: 1,
-        space: 1,
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: ArcColors.lightCanvas,
-        foregroundColor: ArcColors.lightTextPrimary,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: ArcColors.lightSurfaceSubtle,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(11),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(11),
-          borderSide: const BorderSide(color: ArcColors.lightTextPrimary, width: 1.2),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      ),
-      textTheme: _textTheme(ArcColors.lightTextPrimary, ArcColors.lightTextSecondary),
+      canvas: ArcColors.lightCanvas,
+      surface: ArcColors.lightSurface,
+      surfaceSubtle: ArcColors.lightSurfaceSubtle,
+      border: ArcColors.lightBorder,
+      textPrimary: ArcColors.lightTextPrimary,
+      textSecondary: ArcColors.lightTextSecondary,
     );
   }
 
   static ThemeData dark() {
     const colorScheme = ColorScheme.dark(
       primary: ArcColors.darkTextPrimary,
+      onPrimary: ArcColors.darkCanvas,
       secondary: ArcColors.emerald,
       tertiary: ArcColors.amber,
       surface: ArcColors.darkSurface,
@@ -81,78 +67,151 @@ class ArcTheme {
       outline: ArcColors.darkBorder,
     );
 
-    return ThemeData(
-      useMaterial3: true,
+    return _buildTheme(
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: ArcColors.darkCanvas,
-      dividerTheme: const DividerThemeData(
-        color: ArcColors.darkBorder,
+      canvas: ArcColors.darkCanvas,
+      surface: ArcColors.darkSurface,
+      surfaceSubtle: ArcColors.darkSurfaceSubtle,
+      border: ArcColors.darkBorder,
+      textPrimary: ArcColors.darkTextPrimary,
+      textSecondary: ArcColors.darkTextSecondary,
+    );
+  }
+
+  static ThemeData _buildTheme({
+    required Brightness brightness,
+    required ColorScheme colorScheme,
+    required Color canvas,
+    required Color surface,
+    required Color surfaceSubtle,
+    required Color border,
+    required Color textPrimary,
+    required Color textSecondary,
+  }) {
+    final textTheme = _textTheme(textPrimary, textSecondary);
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: canvas,
+      splashFactory: InkSparkle.splashFactory,
+      dividerTheme: DividerThemeData(
+        color: border.withValues(alpha: 0.75),
         thickness: 1,
         space: 1,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: ArcColors.darkCanvas,
-        foregroundColor: ArcColors.darkTextPrimary,
+      appBarTheme: AppBarTheme(
+        backgroundColor: canvas,
+        foregroundColor: textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
+        centerTitle: false,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: border),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          side: BorderSide(color: border),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        elevation: 0,
+        height: 68,
+        indicatorColor: textPrimary.withValues(alpha: 0.09),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? textPrimary : textSecondary,
+          );
+        }),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: ArcColors.darkSurfaceSubtle,
+        fillColor: surfaceSubtle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(11),
+          borderRadius: BorderRadius.circular(13),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(11),
-          borderSide: const BorderSide(color: ArcColors.darkTextPrimary, width: 1.2),
+          borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: ArcColors.sky, width: 1.5),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       ),
-      textTheme: _textTheme(ArcColors.darkTextPrimary, ArcColors.darkTextSecondary),
+      textTheme: textTheme,
     );
   }
 
   static TextTheme _textTheme(Color primary, Color secondary) {
     return TextTheme(
       headlineMedium: TextStyle(
-        fontSize: 25,
+        fontSize: 26.5,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.6,
+        letterSpacing: -0.7,
+        height: 1.18,
         color: primary,
       ),
       titleLarge: TextStyle(
-        fontSize: 18,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.3,
+        fontSize: 19,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.35,
+        height: 1.25,
         color: primary,
       ),
       titleMedium: TextStyle(
-        fontSize: 14.5,
+        fontSize: 15.5,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
+        letterSpacing: -0.2,
+        height: 1.3,
         color: primary,
       ),
       bodyLarge: TextStyle(
-        fontSize: 14.5,
+        fontSize: 15.5,
         fontWeight: FontWeight.w400,
+        height: 1.35,
         color: primary,
       ),
       bodyMedium: TextStyle(
-        fontSize: 13.5,
+        fontSize: 14.5,
         fontWeight: FontWeight.w400,
+        height: 1.35,
         color: primary,
       ),
       bodySmall: TextStyle(
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: FontWeight.w500,
+        height: 1.3,
         color: secondary,
       ),
       labelMedium: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0.5,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.7,
         color: secondary,
       ),
     );

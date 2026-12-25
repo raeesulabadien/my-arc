@@ -17,8 +17,9 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="MY ARC"
-            android:textColor="#9A9AA3"
+            android:letterSpacing="0.08"
+            android:text="MY ARC • TODAY"
+            android:textColor="#94A3B8"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -27,29 +28,63 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="0%"
-            android:textColor="#10B981"
+            android:textColor="#38BDF8"
             android:textSize="18sp"
             android:textStyle="bold" />
     </LinearLayout>
 
+    <ProgressBar
+        android:id="@+id/widget_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="6dp"
+        android:layout_marginTop="8dp"
+        android:max="100"
+        android:progress="0"
+        android:progressDrawable="@drawable/my_arc_widget_progress" />
+
     <TextView
-        android:id="@+id/widget_highlight"
+        android:id="@+id/widget_task_1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="11dp"
         android:ellipsize="end"
-        android:maxLines="2"
-        android:text="Open My Arc"
-        android:textColor="#F4F4F5"
+        android:maxLines="1"
+        android:text="• All clear — stay in flow"
+        android:textColor="#F8FAFC"
         android:textSize="14sp"
         android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_task_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="#CBD5E1"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_task_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="#CBD5E1"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/widget_stats"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="Namaz 0/5  •  Done 0"
-        android:textColor="#A1A1AA"
-        android:textSize="12sp" />
+        android:layout_marginTop="10dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Done 0  •  Namaz 0/5  •  Focus 0m"
+        android:textColor="#94A3B8"
+        android:textSize="11.5sp" />
 </LinearLayout>

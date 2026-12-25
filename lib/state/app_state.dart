@@ -19,6 +19,17 @@ import '../services/sync_engine.dart';
 import '../services/vault_crypto.dart';
 import '../services/widget_sync_service.dart';
 
+class TaskToggleResult {
+  final bool completed;
+  final DateTime? nextDueDate;
+  final String? spawnedNextId;
+  const TaskToggleResult({
+    required this.completed,
+    this.nextDueDate,
+    this.spawnedNextId,
+  });
+}
+
 class AppState extends ChangeNotifier {
   final LocalStore _store;
   final _uuid = const Uuid();
@@ -51,6 +62,7 @@ class AppState extends ChangeNotifier {
   final SyncKeyStore _syncKeys = SyncKeyStore();
   VaultConfig? _pendingRemoteVault;
   bool _googleConnected = false;
+  Timer? _autoSyncTimer;
   bool _miniWidgetMode = false;
 
   // Timestamp-based Focus Timer (isolated ValueNotifier tick so other screens never rebuild every second!)
@@ -250,17 +262,56 @@ class AppState extends ChangeNotifier {
 
   void _pushWidgetSnapshot() {
     final today = _todayDate;
-    final top = todayHighlights.isNotEmpty
-        ? todayHighlights.first.title
-        : (todayTasks.where((t) => !t.isCompleted).isNotEmpty
-            ? todayTasks.where((t) => !t.isCompleted).first.title
-            : '');
-    WidgetSyncService.updateHomeWidget(
+    final orderedActive = <TaskItem>[
+      ...todayHighlights,
+      ...todayTasks,
+    ];
+    final top = orderedActive.isNotEmpty ? orderedActive.first.title : '';
+    final topTitles = orderedActive.take(3).map((t) {
+      final time = t.formattedTime;
+      return time != null ? '${t.title} · $time' : t.title;
+    }).toList();
+    final events = todayEvents;
+    final nextEv = events.isNotEmpty
+        ? '${events.first.title} (${events.first.formattedTimeRange})'
+        : '';
+
+    WidgetSyncService.updateHomeWidgets(
       arcPercent: (todayArcProgress * 100).round().clamp(0, 100),
       prayersDone: prayedCountFor(today),
       tasksDone: completedToday.length,
+      tasksRemaining: unfinishedTodayOrEarlier.length,
+      focusMinutes: todayFocusMinutes,
       topHighlight: top,
+      topTasks: topTitles,
+      nextEvent: nextEv,
     );
+  }
+
+  /// Debounced background sync after edits (silent, never interrupts UI).
+  void _scheduleAutoSync() {
+    if (!_googleConnected) return;
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(const Duration(seconds: 6), () {
+      syncInBackgroundIfReady();
+    });
+  }
+
+  /// Silently syncs with Google Drive if already signed in and the sync vault key is unlocked.
+  Future<void> syncInBackgroundIfReady() async {
+    if (!_googleConnected || _isSyncing) return;
+    try {
+      final key = await _syncKeys.loadKey();
+      if (key == null) return;
+      await syncWithGoogleDrive(silent: true);
+    } catch (_) {}
+  }
+
+  /// Call on app resume to refresh date-sensitive views (e.g. midnight rollover) and sync silently.
+  void onAppResumed() {
+    _pushWidgetSnapshot();
+    notifyListeners();
+    syncInBackgroundIfReady();
   }
   int get selectedTab => _selectedTab;
   String? get selectedProjectFilter => _selectedProjectFilter;
@@ -325,25 +376,35 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
+  /// Active (incomplete) tasks for Today — completed and future recurring tasks
+  /// are intentionally kept out of the main focus list so the screen stays calm.
   List<TaskItem> get todayTasks {
     final today = _todayDate;
     final list = activeTasks.where((t) {
       if (!_matchesProject(t.project)) return false;
-      if (t.isHighlight && !t.isCompleted) return false;
-      if (t.isCompleted) {
-        if (t.completedAt == null) return false;
-        final c = t.completedAt!.toLocal();
-        return c.year == today.year && c.month == today.month && c.day == today.day;
-      }
+      if (t.isCompleted) return false;
+      if (t.isHighlight) return false;
       return t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today);
     }).toList();
 
     list.sort((a, b) {
-      if (a.isCompleted != b.isCompleted) return a.isCompleted ? 1 : -1;
       final aTime = a.dueTimeMinutes ?? 9999;
       final bTime = b.dueTimeMinutes ?? 9999;
       return aTime.compareTo(bTime);
     });
+    return list;
+  }
+
+  /// Completed tasks from today matching the active project filter (shown in collapsed drawer).
+  List<TaskItem> get completedTodayFiltered {
+    final today = _todayDate;
+    final list = activeTasks.where((t) {
+      if (!_matchesProject(t.project)) return false;
+      if (!t.isCompleted || t.completedAt == null) return false;
+      final c = t.completedAt!.toLocal();
+      return c.year == today.year && c.month == today.month && c.day == today.day;
+    }).toList();
+    list.sort((a, b) => (b.completedAt ?? b.updatedAt).compareTo(a.completedAt ?? a.updatedAt));
     return list;
   }
 
@@ -444,6 +505,8 @@ class AppState extends ChangeNotifier {
     if (cleared > 0) {
       await _store.saveTasks(_tasks);
       SoundService.playClear();
+      _pushWidgetSnapshot();
+      _scheduleAutoSync();
       notifyListeners();
     }
     return cleared;
@@ -505,8 +568,10 @@ class AppState extends ChangeNotifier {
   /// Revokes Google access and wipes tokens + the sync key from this device.
   /// Local data is kept; the encrypted file in Drive is untouched.
   Future<void> disconnectGoogle() async {
+    _autoSyncTimer?.cancel();
     await _googleAuth.signOut();
     await _syncKeys.clear();
+    SyncEngine.clearCache();
     _pendingRemoteVault = null;
     _googleConnected = false;
     _lastSyncedAt = null;
@@ -531,12 +596,12 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
-  Future<SyncResult> syncWithGoogleDrive() async {
+  Future<SyncResult> syncWithGoogleDrive({bool silent = false}) async {
     if (_isSyncing) return const SyncResult(SyncStatus.error, 'Sync already in progress');
     _isSyncing = true;
     notifyListeners();
     try {
-      final accessToken = await _googleAuth.getAccessToken();
+      var accessToken = await _googleAuth.getAccessToken();
       if (accessToken == null) {
         _googleConnected = await _googleAuth.hasSession();
         return _googleConnected
@@ -544,7 +609,20 @@ class AppState extends ChangeNotifier {
             : const SyncResult(SyncStatus.signInRequired, 'Google session expired. Please sign in again.');
       }
 
-      final envelope = await SyncEngine.fetchRemoteEnvelope(accessToken);
+      // Fetch remote envelope (with automatic 1x refresh retry if cached Android/Desktop token expired)
+      Map<String, dynamic>? envelope;
+      try {
+        envelope = await SyncEngine.fetchRemoteEnvelope(accessToken);
+      } on DriveUnauthorizedException {
+        accessToken = await _googleAuth.getAccessToken(forceRefresh: true);
+        if (accessToken == null) {
+          _googleConnected = await _googleAuth.hasSession();
+          return const SyncResult(
+              SyncStatus.signInRequired, 'Google session expired. Please sign in again.');
+        }
+        envelope = await SyncEngine.fetchRemoteEnvelope(accessToken);
+      }
+
       if (envelope != null && SyncEnvelope.schemaOf(envelope) > SyncEngine.schemaVersion) {
         return const SyncResult(
             SyncStatus.error, 'Your Drive data is from a newer My Arc. Please update this app.');
@@ -574,10 +652,18 @@ class AppState extends ChangeNotifier {
       await _applyMergedSnapshot(merged);
 
       final sealed = await SyncEnvelope.seal(merged, key!, config);
-      final uploaded = await SyncEngine.uploadEnvelope(accessToken, sealed);
+      var uploaded = false;
+      try {
+        uploaded = await SyncEngine.uploadEnvelope(accessToken, sealed);
+      } on DriveUnauthorizedException {
+        final refreshed = await _googleAuth.getAccessToken(forceRefresh: true);
+        if (refreshed != null) {
+          uploaded = await SyncEngine.uploadEnvelope(refreshed, sealed);
+        }
+      }
       if (uploaded) {
         _lastSyncedAt = DateTime.now();
-        SoundService.playComplete();
+        if (!silent) SoundService.playComplete();
         return const SyncResult(SyncStatus.ok, 'Synced securely with Google Drive');
       }
       return const SyncResult(SyncStatus.error, 'Could not upload to Google Drive. Try again.');
@@ -738,6 +824,7 @@ class AppState extends ChangeNotifier {
     await _store.savePrayerLogs(_prayerLogs);
     if (status.isCompleted) SoundService.playComplete();
     _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -804,6 +891,7 @@ class AppState extends ChangeNotifier {
     );
     await _store.saveHabitLogs(_habitLogs);
     SoundService.playComplete();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -861,6 +949,8 @@ class AppState extends ChangeNotifier {
     _tasks.insert(0, task);
     await _store.saveTasks(_tasks);
     SoundService.playCreate();
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
     return task;
   }
@@ -871,12 +961,13 @@ class AppState extends ChangeNotifier {
     _tasks[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
-  Future<void> toggleTaskCompletion(String id) async {
+  Future<TaskToggleResult> toggleTaskCompletion(String id) async {
     final idx = _tasks.indexWhere((t) => t.id == id);
-    if (idx == -1) return;
+    if (idx == -1) return const TaskToggleResult(completed: false);
     final current = _tasks[idx];
     final nowUtc = DateTime.now().toUtc();
     final completing = !current.isCompleted;
@@ -890,13 +981,16 @@ class AppState extends ChangeNotifier {
 
     if (completing) SoundService.playComplete();
 
+    DateTime? nextDate;
+    String? spawnedId;
     if (completing && current.recurrence != TaskRecurrence.none) {
-      final nextDate = current.nextRecurringDueDate();
+      nextDate = current.nextRecurringDueDate();
       if (nextDate != null) {
+        spawnedId = _uuid.v4();
         _tasks.insert(
           0,
           TaskItem(
-            id: _uuid.v4(),
+            id: spawnedId,
             title: current.title,
             notes: current.notes,
             dueDate: nextDate,
@@ -914,6 +1008,35 @@ class AppState extends ChangeNotifier {
 
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+    return TaskToggleResult(
+      completed: completing,
+      nextDueDate: nextDate,
+      spawnedNextId: spawnedId,
+    );
+  }
+
+  /// Reverses a task completion (and removes any next recurring occurrence it spawned).
+  Future<void> undoTaskCompletion(String taskId, {String? spawnedNextId}) async {
+    final nowUtc = DateTime.now().toUtc();
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx != -1) {
+      _tasks[idx] = _tasks[idx].copyWith(
+        isCompleted: false,
+        clearCompletedAt: true,
+        updatedAt: nowUtc,
+      );
+    }
+    if (spawnedNextId != null) {
+      final sIdx = _tasks.indexWhere((t) => t.id == spawnedNextId);
+      if (sIdx != -1) {
+        _tasks[sIdx] = _tasks[sIdx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
+      }
+    }
+    await _store.saveTasks(_tasks);
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -923,6 +1046,7 @@ class AppState extends ChangeNotifier {
     _tasks[idx] = _tasks[idx].copyWith(isHighlight: !_tasks[idx].isHighlight);
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -932,6 +1056,7 @@ class AppState extends ChangeNotifier {
     _tasks[idx] = _tasks[idx].copyWith(deletedAt: DateTime.now().toUtc());
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -1335,6 +1460,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _ticker?.cancel();
+    _autoSyncTimer?.cancel();
     focusTick.dispose();
     super.dispose();
   }

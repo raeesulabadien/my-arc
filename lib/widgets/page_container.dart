@@ -18,10 +18,10 @@ class ArcPageScroll extends StatelessWidget {
       builder: (context, constraints) {
         final horizontalPad = constraints.maxWidth > maxWidth + 48
             ? (constraints.maxWidth - maxWidth) / 2
-            : 20.0;
+            : 18.0;
         return ListView(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-          padding: EdgeInsets.fromLTRB(horizontalPad, 24, horizontalPad, 96),
+          padding: EdgeInsets.fromLTRB(horizontalPad, 20, horizontalPad, 100),
           children: children,
         );
       },
@@ -47,7 +47,7 @@ class ArcSectionCard extends StatelessWidget {
     return Material(
       color: theme.colorScheme.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: theme.colorScheme.outline),
       ),
       clipBehavior: Clip.antiAlias,
@@ -83,23 +83,23 @@ class ArcSectionHeader extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 15, color: iconColor ?? theme.textTheme.labelMedium?.color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 16, color: iconColor ?? theme.textTheme.labelMedium?.color),
+            const SizedBox(width: 7),
           ],
           Text(title, style: theme.textTheme.labelMedium),
           if (count != null) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.07),
-                borderRadius: BorderRadius.circular(6),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(7),
               ),
               child: Text(
                 '$count',
                 style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
                   color: theme.textTheme.bodySmall?.color,
                 ),
               ),
@@ -109,7 +109,7 @@ class ArcSectionHeader extends StatelessWidget {
           Expanded(
             child: Container(
               height: 1,
-              color: theme.colorScheme.outline.withValues(alpha: 0.7),
+              color: theme.colorScheme.outline.withValues(alpha: 0.65),
             ),
           ),
           if (trailing != null) ...[

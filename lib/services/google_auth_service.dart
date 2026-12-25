@@ -237,25 +237,31 @@ class GoogleAuthService {
 
   // ----------------------------------------------------------------- tokens
 
-  /// Returns a valid access token, silently refreshing when near expiry. Null = must sign in again.
-  Future<String?> getAccessToken() async {
+  /// Returns a valid access token, silently refreshing when near expiry.
+  /// Pass [forceRefresh] = true after an HTTP 401 to invalidate any cached token and get a fresh one.
+  Future<String?> getAccessToken({bool forceRefresh = false}) async {
     if (GoogleOAuthConfig.isAndroid) {
       try {
         final user =
             _googleSignIn.currentUser ?? await _googleSignIn.signInSilently(suppressErrors: true);
         if (user == null) return null;
+        if (forceRefresh) {
+          await user.clearAuthCache();
+        }
         final auth = await user.authentication;
         return auth.accessToken;
       } catch (_) {
         return null;
       }
     }
-    final access = await _secure.read(key: _kAccess);
-    final expiry = DateTime.tryParse(await _secure.read(key: _kExpiry) ?? '');
-    if (access != null &&
-        expiry != null &&
-        expiry.isAfter(DateTime.now().toUtc().add(const Duration(minutes: 2)))) {
-      return access;
+    if (!forceRefresh) {
+      final access = await _secure.read(key: _kAccess);
+      final expiry = DateTime.tryParse(await _secure.read(key: _kExpiry) ?? '');
+      if (access != null &&
+          expiry != null &&
+          expiry.isAfter(DateTime.now().toUtc().add(const Duration(minutes: 2)))) {
+        return access;
+      }
     }
     return _refreshDesktop();
   }
