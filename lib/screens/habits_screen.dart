@@ -344,8 +344,9 @@ class _HabitCard extends StatelessWidget {
 
           // Progress summary + crisp bar
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
+              Flexible(
                 child: Text(
                   'Today: ${_fmtNum(todayVal)} ${habit.unit}',
                   maxLines: 1,
@@ -356,7 +357,7 @@ class _HabitCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Flexible(
                 child: Text(
                   habit.type == HabitType.quranPara

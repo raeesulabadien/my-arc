@@ -4,8 +4,8 @@ import '../models/habit_models.dart';
 import '../theme/app_theme.dart';
 
 /// Signature unified centerpiece for "My Arc":
-/// Combines the luminous Daily Arc gauge, key momentum metrics, and an optional
-/// 1-tap Namaz strip into ONE calm, uncluttered hero card.
+/// Combines the luminous Daily Arc gauge, key momentum metrics, and a crisp
+/// 1-tap Namaz strip (tap anywhere on the pill to toggle immediately; long-press for Jama'ah/Qaza/Missed).
 class DailyArcGauge extends StatelessWidget {
   final double progress; // 0.0 .. 1.0
   final int tasksDone;
@@ -13,6 +13,7 @@ class DailyArcGauge extends StatelessWidget {
   final int focusMinutes;
   final Map<String, PrayerStatus>? prayerStatuses;
   final void Function(String prayerName)? onTogglePrayer;
+  final void Function(String prayerName)? onLongPressPrayer;
 
   const DailyArcGauge({
     super.key,
@@ -22,6 +23,7 @@ class DailyArcGauge extends StatelessWidget {
     required this.focusMinutes,
     this.prayerStatuses,
     this.onTogglePrayer,
+    this.onLongPressPrayer,
   });
 
   @override
@@ -32,23 +34,12 @@ class DailyArcGauge extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        gradient: isDark
-            ? const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF131A2A), Color(0xFF0E131F)],
-              )
-            : null,
-        color: isDark ? null : theme.colorScheme.surface,
+        color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark
-              ? const Color(0xFF253049)
-              : theme.colorScheme.outline,
-        ),
+        border: Border.all(color: theme.colorScheme.outline),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.04),
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.04),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -65,7 +56,7 @@ class DailyArcGauge extends StatelessWidget {
                   height: 76,
                   child: TweenAnimationBuilder<double>(
                     tween: Tween(begin: 0, end: progress.clamp(0.0, 1.0)),
-                    duration: const Duration(milliseconds: 560),
+                    duration: const Duration(milliseconds: 520),
                     curve: Curves.easeOutCubic,
                     builder: (ctx, val, child) => CustomPaint(
                       painter: _ArcRingPainter(
@@ -136,62 +127,83 @@ class DailyArcGauge extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
               child: Row(
                 children: prayerStatuses!.entries.map((entry) {
-                  final done = entry.value.isCompleted;
+                  final status = entry.value;
+                  final done = status.isCompleted;
+                  final missed = status == PrayerStatus.missed;
+                  final pillColor = done
+                      ? (status == PrayerStatus.qaza ? ArcColors.amber : ArcColors.emerald)
+                      : (missed ? ArcColors.coral : theme.textTheme.bodySmall?.color);
+
                   return Expanded(
-                    child: InkWell(
-                      onTap: onTogglePrayer != null ? () => onTogglePrayer!(entry.key) : null,
-                      borderRadius: BorderRadius.circular(11),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
-                        margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-                        decoration: BoxDecoration(
-                          color: done
-                              ? ArcColors.emerald.withValues(alpha: isDark ? 0.16 : 0.12)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(11),
-                          border: Border.all(
-                            color: done
-                                ? ArcColors.emerald.withValues(alpha: 0.40)
-                                : Colors.transparent,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Material(
+                        color: done
+                            ? (pillColor ?? ArcColors.emerald)
+                                .withValues(alpha: isDark ? 0.16 : 0.12)
+                            : (missed
+                                ? ArcColors.coral.withValues(alpha: isDark ? 0.14 : 0.10)
+                                : theme.colorScheme.onSurface.withValues(alpha: 0.03)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: done || missed
+                                ? (pillColor ?? ArcColors.emerald).withValues(alpha: 0.42)
+                                : theme.colorScheme.outline.withValues(alpha: 0.5),
                           ),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              entry.key,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: done ? FontWeight.w700 : FontWeight.w600,
-                                color: done
-                                    ? ArcColors.emerald
-                                    : theme.textTheme.bodySmall?.color,
-                              ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: onTogglePrayer != null ? () => onTogglePrayer!(entry.key) : null,
+                          onLongPress: onLongPressPrayer != null
+                              ? () => onLongPressPrayer!(entry.key)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  entry.key,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: done || missed ? FontWeight.w700 : FontWeight.w600,
+                                    color: done || missed
+                                        ? pillColor
+                                        : theme.textTheme.bodySmall?.color,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: done
+                                        ? pillColor
+                                        : (missed
+                                            ? ArcColors.coral.withValues(alpha: 0.2)
+                                            : theme.colorScheme.onSurface.withValues(alpha: 0.07)),
+                                  ),
+                                  child: Icon(
+                                    done
+                                        ? Icons.check_rounded
+                                        : (missed ? Icons.close_rounded : Icons.circle_outlined),
+                                    size: 14,
+                                    color: done
+                                        ? Colors.white
+                                        : (missed
+                                            ? ArcColors.coral
+                                            : theme.textTheme.bodySmall?.color
+                                                ?.withValues(alpha: 0.45)),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 5),
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              width: 22,
-                              height: 22,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: done
-                                    ? ArcColors.emerald
-                                    : theme.colorScheme.onSurface.withValues(alpha: 0.07),
-                              ),
-                              child: Icon(
-                                done ? Icons.check_rounded : Icons.circle_outlined,
-                                size: 13.5,
-                                color: done
-                                    ? Colors.white
-                                    : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.45),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -291,7 +303,6 @@ class _ArcRingPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round;
       canvas.drawArc(rect, startAngle, sweep, false, arcPaint);
 
-      // Luminous peak dot at tip of the arc
       final tipAngle = startAngle + sweep;
       final tip = Offset(
         center.dx + radius * math.cos(tipAngle),

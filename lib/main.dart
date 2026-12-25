@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'screens/app_shell.dart';
 import 'services/local_store.dart';
+import 'services/notification_service.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 
@@ -10,6 +11,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Clean edge-to-edge display for Android notch & punch-hole screens
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await NotificationService.init();
 
   final store = LocalStore();
   final appState = AppState(store);
@@ -28,8 +30,8 @@ class MyArcApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeMode = context.select<AppState, ThemeMode>((s) => s.themeMode);
-    final isDark = themeMode == ThemeMode.dark;
+    final preset = context.select<AppState, ArcThemePreset>((s) => s.themePreset);
+    final isDark = preset != ArcThemePreset.light;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -41,9 +43,7 @@ class MyArcApp extends StatelessWidget {
       child: MaterialApp(
         title: 'My Arc',
         debugShowCheckedModeBanner: false,
-        themeMode: themeMode,
-        theme: ArcTheme.light(),
-        darkTheme: ArcTheme.dark(),
+        theme: ArcTheme.forPreset(preset),
         home: const AppShell(),
       ),
     );

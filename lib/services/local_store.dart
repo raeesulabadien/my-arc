@@ -18,9 +18,11 @@ class LocalStore {
   static const _habitLogsKey = 'my_arc_habit_logs_v1';
   static const _prayerTimesKey = 'my_arc_prayer_times_v1';
   static const _prayerLogsKey = 'my_arc_prayer_logs_v1';
+  static const _prayerUpdatedAtKey = 'my_arc_prayer_updated_at_v1';
   static const _themeKey = 'my_arc_theme_mode_v1';
   static const _soundKey = 'my_arc_sound_enabled_v1';
   static const _batteryKey = 'my_arc_battery_saving_v1';
+  static const _notificationsKey = 'my_arc_notifications_enabled_v1';
   static const _profileKey = 'my_arc_profile_v1';
   static const _vaultConfigKey = 'my_arc_vault_config_v1';
   static const _journalRecordsKey = 'my_arc_journal_records_v1';
@@ -133,6 +135,18 @@ class LocalStore {
     await _prefs.setString(_prayerLogsKey, jsonEncode(logs));
   }
 
+  /// "YYYY-MM-DD|PrayerName" -> UTC ISO-8601 timestamp for conflict-free LWW sync.
+  Map<String, String> loadPrayerUpdatedAt() {
+    final raw = _prefs.getString(_prayerUpdatedAtKey);
+    if (raw == null || raw.isEmpty) return {};
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    return decoded.map((k, v) => MapEntry(k, v.toString()));
+  }
+
+  Future<void> savePrayerUpdatedAt(Map<String, String> map) async {
+    await _prefs.setString(_prayerUpdatedAtKey, jsonEncode(map));
+  }
+
   String loadThemeMode() => _prefs.getString(_themeKey) ?? 'dark';
   Future<void> saveThemeMode(String mode) => _prefs.setString(_themeKey, mode);
 
@@ -141,6 +155,10 @@ class LocalStore {
 
   bool loadBatterySaving() => _prefs.getBool(_batteryKey) ?? false;
   Future<void> saveBatterySaving(bool enabled) => _prefs.setBool(_batteryKey, enabled);
+
+  bool loadNotificationsEnabled() => _prefs.getBool(_notificationsKey) ?? true;
+  Future<void> saveNotificationsEnabled(bool enabled) =>
+      _prefs.setBool(_notificationsKey, enabled);
 
   Map<String, String> loadProfile() {
     final raw = _prefs.getString(_profileKey);

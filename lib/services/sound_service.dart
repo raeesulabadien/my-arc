@@ -3,62 +3,36 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 
-/// Studio-quality 44.1 kHz crystalline marimba & soft-pop sound synthesizer for My Arc.
-/// Crisp, tactile, warm, and deeply satisfying (Things 3 / Apple-style feedback) with
-/// zero external audio assets and 100% offline playback.
+/// Minimal, melodic, felt-piano / warm acoustic harp synthesizer for My Arc.
+/// Zero harsh synthetic pops or shrill high harmonics — gentle, soothing, low-volume
+/// acoustic tones in the warm middle register (44.1 kHz, 100% offline).
 class SoundService {
   static bool enabled = true;
   static final AudioPlayer _player = AudioPlayer();
 
-  // Tactile soft droplet tap when adding a new task/habit (F5 -> C6 whisper)
-  static final Uint8List _createWav = _synthesize(
-    tones: const [
-      _Note(freq: 698.46, start: 0.000, dur: 0.11, gain: 0.24, decayRate: 18.0, bright: 0.15),
-      _Note(freq: 1046.50, start: 0.032, dur: 0.14, gain: 0.14, decayRate: 14.0, bright: 0.10),
-    ],
-    popFreq: 420,
-    popGain: 0.08,
-  );
+  // Whisper-soft single warm felt note when adding an item (A4)
+  static final Uint8List _createWav = _buildAcousticChord(const [
+    _AcousticNote(freq: 440.00, start: 0.000, dur: 0.19, gain: 0.24, decay: 9.5), // A4
+  ]);
 
-  // Crisp, uplifting Things 3-style glassy pop + sparkling fifth bloom (E5 -> B5 -> E6 shimmer)
-  static final Uint8List _completeWav = _synthesize(
-    tones: const [
-      _Note(freq: 659.25, start: 0.000, dur: 0.22, gain: 0.26, decayRate: 11.5, bright: 0.18), // E5
-      _Note(freq: 987.77, start: 0.052, dur: 0.30, gain: 0.28, decayRate: 9.0, bright: 0.22),  // B5
-      _Note(freq: 1318.51, start: 0.095, dur: 0.36, gain: 0.15, decayRate: 8.5, bright: 0.12), // E6 sparkle
-    ],
-    popFreq: 520,
-    popGain: 0.12,
-  );
+  // Soothing, melodic 2-note Todoist/Calm-style ascending fifth (D5 -> A5 felt harp)
+  static final Uint8List _completeWav = _buildAcousticChord(const [
+    _AcousticNote(freq: 587.33, start: 0.000, dur: 0.28, gain: 0.24, decay: 7.2), // D5
+    _AcousticNote(freq: 880.00, start: 0.068, dur: 0.36, gain: 0.22, decay: 5.8), // A5
+  ]);
 
-  // Light silky breeze chime for clearing completed items (A5 -> E5)
-  static final Uint8List _clearWav = _synthesize(
-    tones: const [
-      _Note(freq: 880.00, start: 0.000, dur: 0.15, gain: 0.18, decayRate: 14.0, bright: 0.12),
-      _Note(freq: 659.25, start: 0.045, dur: 0.22, gain: 0.18, decayRate: 11.0, bright: 0.10),
-    ],
-  );
+  // Gentle, reassuring downward felt tone for Undo / Uncheck / Clear (E5 -> C5)
+  static final Uint8List _undoWav = _buildAcousticChord(const [
+    _AcousticNote(freq: 659.25, start: 0.000, dur: 0.16, gain: 0.18, decay: 10.0), // E5
+    _AcousticNote(freq: 523.25, start: 0.055, dur: 0.24, gain: 0.20, decay: 8.0),  // C5
+  ]);
 
-  // Serene resonant crystal bell chord for Focus timer completion (C5 - G5 - B5 - D6)
-  static final Uint8List _timerDoneWav = _synthesize(
-    tones: const [
-      _Note(freq: 523.25, start: 0.000, dur: 1.10, gain: 0.22, decayRate: 3.6, bright: 0.16), // C5
-      _Note(freq: 783.99, start: 0.085, dur: 1.05, gain: 0.20, decayRate: 3.8, bright: 0.18), // G5
-      _Note(freq: 987.77, start: 0.170, dur: 1.00, gain: 0.16, decayRate: 4.0, bright: 0.15), // B5
-      _Note(freq: 1174.66, start: 0.255, dur: 1.05, gain: 0.14, decayRate: 4.2, bright: 0.12), // D6
-    ],
-  );
-
-  static Future<void> _playBytes(Uint8List bytes) async {
-    if (!enabled) return;
-    try {
-      await _player.stop();
-      await _player.setVolume(0.65);
-      await _player.play(BytesSource(bytes, mimeType: 'audio/wav'));
-    } catch (_) {
-      // Safe no-op in headless test environments or muted systems
-    }
-  }
+  // Warm, peaceful 3-note acoustic arpeggio for Focus timer completion (C4 - G4 - D5)
+  static final Uint8List _timerDoneWav = _buildAcousticChord(const [
+    _AcousticNote(freq: 261.63, start: 0.000, dur: 1.25, gain: 0.22, decay: 2.8), // C4
+    _AcousticNote(freq: 392.00, start: 0.120, dur: 1.15, gain: 0.20, decay: 3.1), // G4
+    _AcousticNote(freq: 587.33, start: 0.240, dur: 1.15, gain: 0.18, decay: 3.2), // D5
+  ]);
 
   static void _haptic(Future<void> Function() fn) {
     try {
@@ -66,87 +40,86 @@ class SoundService {
     } catch (_) {}
   }
 
+  static Future<void> _playBytes(Uint8List bytes, {double volume = 0.45}) async {
+    if (!enabled) return;
+    try {
+      await _player.stop();
+      await _player.setVolume(volume);
+      await _player.play(BytesSource(bytes, mimeType: 'audio/wav'));
+    } catch (_) {
+      // Safe no-op in headless tests or muted environments
+    }
+  }
+
   static void playCreate() {
     if (!enabled) return;
     _haptic(HapticFeedback.selectionClick);
-    _playBytes(_createWav);
+    _playBytes(_createWav, volume: 0.38);
   }
 
   static void playComplete() {
     if (!enabled) return;
     _haptic(HapticFeedback.lightImpact);
-    _playBytes(_completeWav);
+    _playBytes(_completeWav, volume: 0.44);
+  }
+
+  static void playUndo() {
+    if (!enabled) return;
+    _haptic(HapticFeedback.selectionClick);
+    _playBytes(_undoWav, volume: 0.36);
   }
 
   static void playClear() {
     if (!enabled) return;
     _haptic(HapticFeedback.selectionClick);
-    _playBytes(_clearWav);
+    _playBytes(_undoWav, volume: 0.38);
   }
 
   static void playTimerDone() {
     if (!enabled) return;
     _haptic(HapticFeedback.mediumImpact);
-    _playBytes(_timerDoneWav);
+    _playBytes(_timerDoneWav, volume: 0.52);
   }
 
-  /// Synthesizes crisp 44.1 kHz 16-bit PCM WAV audio with optional tactile pitch-drop pop
-  /// and glassy bell/marimba overtones.
-  static Uint8List _synthesize({
-    required List<_Note> tones,
-    double popFreq = 0,
-    double popGain = 0,
-  }) {
+  /// Synthesizes velvety warm felt-piano / kalimba tones (pure fundamental + gentle
+  /// soft 2nd harmonic that melts away immediately, smooth 16ms cosine attack, zero clicks).
+  static Uint8List _buildAcousticChord(List<_AcousticNote> notes) {
     const sampleRate = 44100;
-    final totalSec = tones.fold<double>(
+    final totalSec = notes.fold<double>(
       0.05,
       (maxEnd, n) => math.max(maxEnd, n.start + n.dur),
     );
     final totalSamples = (totalSec * sampleRate).ceil();
     final mix = Float64List(totalSamples);
 
-    // Optional subtle tactile pop transient (like a crisp checkmark snap)
-    if (popGain > 0 && popFreq > 0) {
-      final popSamples = math.min(totalSamples, (0.022 * sampleRate).round());
-      var phase = 0.0;
-      for (var i = 0; i < popSamples; i++) {
-        final frac = i / popSamples;
-        final instFreq = popFreq * (1.0 + 1.15 * (1.0 - frac));
-        phase += 2 * math.pi * instFreq / sampleRate;
-        final env = math.sin(math.pi * frac) * math.exp(-5.0 * frac) * popGain;
-        mix[i] += math.sin(phase) * env;
-      }
-    }
-
-    for (final n in tones) {
+    for (final n in notes) {
       final startIdx = (n.start * sampleRate).round();
       final count = (n.dur * sampleRate).round();
-      final attackSamples = math.max(1, (0.0055 * sampleRate).round()); // crisp 5.5ms attack
+      final attackSamples = math.max(1, (0.016 * sampleRate).round()); // 16ms velvety felt attack
+      final releaseSamples = math.max(1, (0.040 * sampleRate).round());
 
       for (var i = 0; i < count && (startIdx + i) < totalSamples; i++) {
         final t = i / sampleRate;
         final attack = i < attackSamples
             ? 0.5 * (1.0 - math.cos(math.pi * i / attackSamples))
             : 1.0;
-        final env = attack * math.exp(-n.decayRate * t) * n.gain;
+        final remain = count - i;
+        final release = remain < releaseSamples
+            ? 0.5 * (1.0 - math.cos(math.pi * remain / releaseSamples))
+            : 1.0;
+        final env = attack * release * math.exp(-n.decay * t) * n.gain;
 
-        // Pure crystal marimba timbre: fundamental + quick-fading octave + shimmer overtone
+        // Warm felt timbre: pure sine + whisper-soft 2nd harmonic that fades fast
         final w = 2 * math.pi * n.freq * t;
-        final overtoneDecay = math.exp(-(n.decayRate * 2.2) * t);
-        final wave = math.sin(w) +
-            n.bright * math.sin(2.0 * w) * overtoneDecay +
-            (n.bright * 0.35) * math.sin(3.0 * w) * overtoneDecay * overtoneDecay;
-
-        mix[startIdx + i] += wave * env;
+        final warmth = 0.08 * math.sin(2.0 * w) * math.exp(-(n.decay * 2.8) * t);
+        mix[startIdx + i] += (math.sin(w) + warmth) * env;
       }
     }
 
-    // Gentle soft-clipping normalizer (prevents harsh digital clipping)
     final pcm = Int16List(totalSamples);
     for (var i = 0; i < totalSamples; i++) {
-      final x = mix[i];
-      final soft = x / (1.0 + 0.18 * x.abs());
-      pcm[i] = (soft.clamp(-0.98, 0.98) * 32767).round();
+      final s = mix[i].clamp(-0.95, 0.95);
+      pcm[i] = (s * 32767).round();
     }
 
     final dataSize = pcm.length * 2;
@@ -178,20 +151,18 @@ class SoundService {
   }
 }
 
-class _Note {
+class _AcousticNote {
   final double freq;
   final double start;
   final double dur;
   final double gain;
-  final double decayRate;
-  final double bright;
+  final double decay;
 
-  const _Note({
+  const _AcousticNote({
     required this.freq,
     required this.start,
     required this.dur,
     required this.gain,
-    required this.decayRate,
-    required this.bright,
+    required this.decay,
   });
 }

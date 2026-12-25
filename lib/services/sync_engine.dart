@@ -61,22 +61,57 @@ class SyncEngine {
       return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     }
 
-    // Merge prayer logs per dateKey -> prayerName
+    // Conflict-free LWW merge for prayer logs per (dateKey, prayerName) using UTC timestamps.
+    // Even setting a prayer back to 'none' or 'missed' ALWAYS wins if it is newer!
     final localPrayers = Map<String, dynamic>.from(local['prayerLogs'] as Map? ?? {});
     final remotePrayers = Map<String, dynamic>.from(remote['prayerLogs'] as Map? ?? {});
+    final localPrayerTs = (local['prayerUpdatedAt'] as Map? ?? const {})
+        .map((k, v) => MapEntry(k.toString(), v.toString()));
+    final remotePrayerTs = (remote['prayerUpdatedAt'] as Map? ?? const {})
+        .map((k, v) => MapEntry(k.toString(), v.toString()));
+
+    final allDays = <String>{...localPrayers.keys, ...remotePrayers.keys};
     final mergedPrayers = <String, Map<String, String>>{};
-    for (final src in [localPrayers, remotePrayers]) {
-      src.forEach((day, val) {
-        mergedPrayers.putIfAbsent(day, () => {});
-        (val as Map).forEach((prayer, status) {
-          if (status.toString() != 'none' || !mergedPrayers[day]!.containsKey(prayer)) {
-            mergedPrayers[day]![prayer.toString()] = status.toString();
+    final mergedPrayerTs = <String, String>{};
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+    for (final day in allDays) {
+      final lDay = Map<String, dynamic>.from(localPrayers[day] as Map? ?? {});
+      final rDay = Map<String, dynamic>.from(remotePrayers[day] as Map? ?? {});
+      final allNames = <String>{...lDay.keys, ...rDay.keys};
+      mergedPrayers[day] = {};
+
+      for (final prayer in allNames) {
+        final tsKey = '$day|$prayer';
+        final hasLocal = lDay.containsKey(prayer);
+        final hasRemote = rDay.containsKey(prayer);
+        final lRawTs = localPrayerTs[tsKey];
+        final rRawTs = remotePrayerTs[tsKey];
+        final lTs = DateTime.tryParse(lRawTs ?? '') ?? epoch;
+        final rTs = DateTime.tryParse(rRawTs ?? '') ?? epoch;
+
+        if (hasLocal && !hasRemote) {
+          mergedPrayers[day]![prayer] = lDay[prayer].toString();
+          if (lRawTs != null) mergedPrayerTs[tsKey] = lRawTs;
+        } else if (!hasLocal && hasRemote) {
+          mergedPrayers[day]![prayer] = rDay[prayer].toString();
+          if (rRawTs != null) mergedPrayerTs[tsKey] = rRawTs;
+        } else if (rTs.isAfter(lTs)) {
+          mergedPrayers[day]![prayer] = rDay[prayer].toString();
+          if (rRawTs != null) mergedPrayerTs[tsKey] = rRawTs;
+        } else {
+          // Local is newer or equal -> local wins (prevents cleared prayers resurrecting)
+          mergedPrayers[day]![prayer] = lDay[prayer].toString();
+          if (lRawTs != null) {
+            mergedPrayerTs[tsKey] = lRawTs;
+          } else if (rRawTs != null) {
+            mergedPrayerTs[tsKey] = rRawTs;
           }
-        });
-      });
+        }
+      }
     }
 
-    // Merge projects by id
+    // Merge projects by id (prefer local edits if same id)
     final mergedProjects = <String, Map<String, dynamic>>{};
     for (final p in [...listOf(remote, 'projects'), ...listOf(local, 'projects')]) {
       final id = p['id'] as String?;
@@ -98,6 +133,7 @@ class SyncEngine {
       'projects': mergedProjects.values.toList(),
       'prayerTimes': local['prayerTimes'] ?? remote['prayerTimes'],
       'prayerLogs': mergedPrayers,
+      'prayerUpdatedAt': mergedPrayerTs,
       'vaultConfig': local['vaultConfig'] ?? remote['vaultConfig'],
     };
   }

@@ -6,10 +6,10 @@ import '../services/file_upload_service.dart';
 import '../services/sync_crypto.dart';
 import '../services/time_format.dart';
 import '../state/app_state.dart';
+import '../theme/app_theme.dart';
 import '../widgets/arc_toast.dart';
 import '../widgets/file_opener_stub.dart'
     if (dart.library.html) '../widgets/file_opener_web.dart' as file_opener;
-import '../widgets/my_arc_logo.dart';
 import '../widgets/page_container.dart';
 import '../widgets/user_avatar.dart';
 
@@ -91,25 +91,31 @@ class SettingsScreen extends StatelessWidget {
                       children: [
                         Text('Theme', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 2),
-                        Text('Matte charcoal dark or crisp alabaster light',
+                        Text('Light pearl, Dim twilight slate, or Dark obsidian',
                             style: theme.textTheme.bodySmall),
                       ],
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         _ThemeChoiceButton(
-                          label: 'Dark',
-                          selected: state.themeMode == ThemeMode.dark,
-                          brightness: Brightness.dark,
-                          onTap: () => state.setThemeMode(ThemeMode.dark),
-                        ),
-                        const SizedBox(width: 8),
-                        _ThemeChoiceButton(
                           label: 'Light',
-                          selected: state.themeMode == ThemeMode.light,
-                          brightness: Brightness.light,
-                          onTap: () => state.setThemeMode(ThemeMode.light),
+                          selected: state.themePreset == ArcThemePreset.light,
+                          swatch: ArcColors.lightCanvas,
+                          onTap: () => state.setThemePreset(ArcThemePreset.light),
+                        ),
+                        _ThemeChoiceButton(
+                          label: 'Dim',
+                          selected: state.themePreset == ArcThemePreset.dim,
+                          swatch: ArcColors.dimCanvas,
+                          onTap: () => state.setThemePreset(ArcThemePreset.dim),
+                        ),
+                        _ThemeChoiceButton(
+                          label: 'Dark',
+                          selected: state.themePreset == ArcThemePreset.dark,
+                          swatch: ArcColors.darkCanvas,
+                          onTap: () => state.setThemePreset(ArcThemePreset.dark),
                         ),
                       ],
                     ),
@@ -119,8 +125,34 @@ class SettingsScreen extends StatelessWidget {
               const Divider(height: 1),
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                title: Text('Timed Notifications', style: theme.textTheme.titleMedium),
+                subtitle: Text('Reminders for timed tasks, calendar events, prayers & focus timer',
+                    style: theme.textTheme.bodySmall),
+                value: state.notificationsEnabled,
+                onChanged: state.setNotificationsEnabled,
+              ),
+              if (state.notificationsEnabled) ...[
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined, size: 20),
+                  title: Text('Send Test Notification', style: theme.textTheme.titleMedium),
+                  subtitle: Text('Verify reminders work on this device',
+                      style: theme.textTheme.bodySmall),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () async {
+                    await state.sendTestNotification();
+                    if (context.mounted) {
+                      ArcToast.show(context, 'Test notification sent',
+                          icon: Icons.notifications_rounded);
+                    }
+                  },
+                ),
+              ],
+              const Divider(height: 1),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                 title: Text('Interaction Sounds', style: theme.textTheme.titleMedium),
-                subtitle: Text('Subtle chimes on create, complete, clear, and timer end',
+                subtitle: Text('Soft melodic chimes on create, complete, undo & timer end',
                     style: theme.textTheme.bodySmall),
                 value: state.soundEnabled,
                 onChanged: state.setSoundEnabled,
@@ -625,13 +657,13 @@ class SettingsScreen extends StatelessWidget {
 class _ThemeChoiceButton extends StatelessWidget {
   final String label;
   final bool selected;
-  final Brightness brightness;
+  final Color swatch;
   final VoidCallback onTap;
 
   const _ThemeChoiceButton({
     required this.label,
     required this.selected,
-    required this.brightness,
+    required this.swatch,
     required this.onTap,
   });
 
@@ -640,30 +672,41 @@ class _ThemeChoiceButton extends StatelessWidget {
     final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(11),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: selected
-              ? theme.colorScheme.onSurface.withValues(alpha: 0.10)
+              ? theme.colorScheme.onSurface.withValues(alpha: 0.11)
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(11),
           border: Border.all(
             color: selected
-                ? theme.colorScheme.onSurface.withValues(alpha: 0.5)
+                ? ArcColors.sky.withValues(alpha: 0.8)
                 : theme.colorScheme.outline,
+            width: selected ? 1.4 : 1,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            MyArcLogo(size: 18, brightnessOverride: brightness),
-            const SizedBox(width: 6),
+            Container(
+              width: 15,
+              height: 15,
+              decoration: BoxDecoration(
+                color: swatch,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.25),
+                ),
+              ),
+            ),
+            const SizedBox(width: 7),
             Text(
               label,
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: 13,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
             ),

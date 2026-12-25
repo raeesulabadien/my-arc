@@ -125,7 +125,8 @@ class _TodayScreenState extends State<TodayScreen> {
           prayersDone: prayedCount,
           focusMinutes: focusMins,
           prayerStatuses: prayerMap,
-          onTogglePrayer: (name) => state.cyclePrayerStatus(today, name),
+          onTogglePrayer: (name) => state.togglePrayerQuick(today, name),
+          onLongPressPrayer: (name) => _showPrayerStatusSheet(context, state, today, name),
         ),
         const SizedBox(height: 18),
 
@@ -279,32 +280,35 @@ class _TodayScreenState extends State<TodayScreen> {
         AnimatedSwitcher(
           duration: state.animDuration(const Duration(milliseconds: 200)),
           child: displayedTasks.isEmpty
-              ? ArcSectionCard(
+              ? SizedBox(
                   key: ValueKey('empty-$_taskScope'),
-                  padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 18),
-                  child: Column(
-                    children: [
-                      Icon(
-                        _taskScope == _TaskScope.upcoming
-                            ? Icons.event_available_rounded
-                            : Icons.auto_awesome_rounded,
-                        size: 26,
-                        color: ArcColors.emerald.withValues(alpha: 0.8),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        _taskScope == _TaskScope.upcoming
-                            ? 'Nothing upcoming yet.'
-                            : 'All clear for now.',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Tap + or press Ctrl+K whenever something comes up.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
+                  width: double.infinity,
+                  child: ArcSectionCard(
+                    padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 18),
+                    child: Column(
+                      children: [
+                        Icon(
+                          _taskScope == _TaskScope.upcoming
+                              ? Icons.event_available_rounded
+                              : Icons.auto_awesome_rounded,
+                          size: 26,
+                          color: ArcColors.emerald.withValues(alpha: 0.8),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _taskScope == _TaskScope.upcoming
+                              ? 'Nothing upcoming yet.'
+                              : 'All clear for now.',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Tap + or press Ctrl+K whenever something comes up.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : ArcSectionCard(
@@ -410,6 +414,61 @@ class _TodayScreenState extends State<TodayScreen> {
           ),
         ],
       ],
+    );
+  }
+
+  Future<void> _showPrayerStatusSheet(
+    BuildContext context,
+    AppState state,
+    DateTime day,
+    String prayerName,
+  ) async {
+    final current = state.prayerStatusFor(day, prayerName);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$prayerName status', style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              for (final st in const [
+                PrayerStatus.onTime,
+                PrayerStatus.jamaah,
+                PrayerStatus.qaza,
+                PrayerStatus.missed,
+                PrayerStatus.none,
+              ])
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  leading: Icon(
+                    st.isCompleted
+                        ? Icons.check_circle_rounded
+                        : (st == PrayerStatus.missed
+                            ? Icons.cancel_rounded
+                            : Icons.radio_button_unchecked_rounded),
+                    color: st == PrayerStatus.qaza
+                        ? ArcColors.amber
+                        : (st.isCompleted
+                            ? ArcColors.emerald
+                            : (st == PrayerStatus.missed ? ArcColors.coral : null)),
+                  ),
+                  title: Text(st == PrayerStatus.none ? 'Clear / Not logged' : st.shortLabel),
+                  trailing: current == st
+                      ? const Icon(Icons.check_rounded, color: ArcColors.sky)
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    state.setPrayerStatus(day, prayerName, st);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

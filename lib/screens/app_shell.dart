@@ -146,7 +146,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     child: _screens[state.selectedTab],
                   ),
                 ),
-          floatingActionButton: state.selectedTab == 5
+          // On Desktop the sidebar already has a dedicated "+ Quick Add" button (Todoist/Linear style);
+          // keep the tactile "+" FAB exclusively on Mobile where it belongs.
+          floatingActionButton: (isDesktop || state.selectedTab == 5)
               ? null
               : SizedBox(
                   width: 54,
@@ -267,29 +269,32 @@ class _DesktopSidebar extends StatelessWidget {
           const SizedBox(height: 18),
           SizedBox(
             width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () =>
-                  showQuickAddSheet(context, startAsEvent: state.selectedTab == 2),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: theme.colorScheme.onSurface,
-                side: BorderSide(color: theme.colorScheme.outline),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.add_rounded, size: 17),
-                  const SizedBox(width: 7),
-                  const Expanded(
-                    child: Text(
-                      'Quick Add',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13.5),
+            child: Tooltip(
+              message: 'Quick Add (Ctrl+K)',
+              child: OutlinedButton(
+                onPressed: () =>
+                    showQuickAddSheet(context, startAsEvent: state.selectedTab == 2),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: theme.colorScheme.onSurface,
+                  side: BorderSide(color: theme.colorScheme.outline),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.add_rounded, size: 17),
+                    const SizedBox(width: 7),
+                    const Expanded(
+                      child: Text(
+                        'Quick Add',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13.5),
+                      ),
                     ),
-                  ),
-                  Text('Ctrl+K', style: theme.textTheme.bodySmall?.copyWith(fontSize: 11)),
-                ],
+                    Text('Ctrl+K', style: theme.textTheme.bodySmall?.copyWith(fontSize: 11)),
+                  ],
+                ),
               ),
             ),
           ),

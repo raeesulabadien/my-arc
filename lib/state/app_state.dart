@@ -13,11 +13,13 @@ import '../models/task_item.dart';
 import '../services/google_auth_service.dart';
 import '../services/local_store.dart';
 import '../services/nlp_parser.dart';
+import '../services/notification_service.dart';
 import '../services/sound_service.dart';
 import '../services/sync_crypto.dart';
 import '../services/sync_engine.dart';
 import '../services/vault_crypto.dart';
 import '../services/widget_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class TaskToggleResult {
   final bool completed;
@@ -42,6 +44,7 @@ class AppState extends ChangeNotifier {
   List<HabitLog> _habitLogs = [];
   Map<String, String> _prayerTimes = {};
   Map<String, Map<String, String>> _prayerLogs = {};
+  Map<String, String> _prayerUpdatedAt = {};
 
   // Phase 3: Encrypted Journal Vault (plaintext ONLY in RAM while unlocked)
   VaultConfig? _vaultConfig;
@@ -49,15 +52,18 @@ class AppState extends ChangeNotifier {
   SecretKey? _unlockedVaultKey;
   List<JournalEntry> _unlockedJournalEntries = [];
 
-  ThemeMode _themeMode = ThemeMode.dark;
+  ArcThemePreset _themePreset = ArcThemePreset.dark;
   bool _soundEnabled = true;
   bool _batterySavingMode = false;
+  bool _notificationsEnabled = true;
   String _userName = 'Friend';
   String _userEmail = '';
   String _userPhotoUrl = '';
   String? _selectedProjectFilter;
   DateTime? _lastSyncedAt;
-  bool _isSyncing = false;
+  bool _syncInFlight = false;
+  bool _isManualSyncing = false;
+  int _localRevision = 0;
   final GoogleAuthService _googleAuth = GoogleAuthService();
   final SyncKeyStore _syncKeys = SyncKeyStore();
   VaultConfig? _pendingRemoteVault;
@@ -93,11 +99,18 @@ class AppState extends ChangeNotifier {
     _habitLogs = _store.loadHabitLogs();
     _prayerTimes = _store.loadPrayerTimes();
     _prayerLogs = _store.loadPrayerLogs();
+    _prayerUpdatedAt = _store.loadPrayerUpdatedAt();
     _vaultConfig = _store.loadVaultConfig();
     _journalRecords = _store.loadJournalRecords();
-    _themeMode = _store.loadThemeMode() == 'light' ? ThemeMode.light : ThemeMode.dark;
+    final savedTheme = _store.loadThemeMode();
+    _themePreset = switch (savedTheme) {
+      'light' => ArcThemePreset.light,
+      'dim' => ArcThemePreset.dim,
+      _ => ArcThemePreset.dark,
+    };
     _soundEnabled = _store.loadSoundEnabled();
     _batterySavingMode = _store.loadBatterySaving();
+    _notificationsEnabled = _store.loadNotificationsEnabled();
     SoundService.enabled = _soundEnabled;
 
     final profile = _store.loadProfile();
@@ -240,9 +253,12 @@ class AppState extends ChangeNotifier {
 
   // --- Getters ---
 
-  ThemeMode get themeMode => _themeMode;
+  ThemeMode get themeMode =>
+      _themePreset == ArcThemePreset.light ? ThemeMode.light : ThemeMode.dark;
+  ArcThemePreset get themePreset => _themePreset;
   bool get soundEnabled => _soundEnabled;
   bool get batterySavingMode => _batterySavingMode;
+  bool get notificationsEnabled => _notificationsEnabled;
   int get customFocusMinutes => _customFocusMinutes;
   Duration animDuration(Duration normal) =>
       _batterySavingMode ? Duration.zero : normal;
@@ -250,7 +266,8 @@ class AppState extends ChangeNotifier {
   String get userEmail => _userEmail;
   String get userPhotoUrl => _userPhotoUrl;
   DateTime? get lastSyncedAt => _lastSyncedAt;
-  bool get isSyncing => _isSyncing;
+  /// Only true during a user-initiated sync so quiet background auto-sync never spins the UI.
+  bool get isSyncing => _isManualSyncing;
   bool get googleConnected => _googleConnected;
   bool get googleSignInAvailable => GoogleOAuthConfig.isConfigured;
   bool get miniWidgetMode => _miniWidgetMode;
@@ -288,18 +305,28 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// Debounced background sync after edits (silent, never interrupts UI).
+  void _rescheduleNotifications() {
+    NotificationService.syncSchedule(
+      enabled: _notificationsEnabled,
+      tasks: _tasks,
+      events: _events,
+      prayerTimes: _prayerTimes,
+    );
+  }
+
+  /// Debounced background sync after edits (100% quiet — never spins UI or interrupts user).
   void _scheduleAutoSync() {
+    _localRevision++;
     if (!_googleConnected) return;
     _autoSyncTimer?.cancel();
-    _autoSyncTimer = Timer(const Duration(seconds: 6), () {
+    _autoSyncTimer = Timer(const Duration(seconds: 5), () {
       syncInBackgroundIfReady();
     });
   }
 
   /// Silently syncs with Google Drive if already signed in and the sync vault key is unlocked.
   Future<void> syncInBackgroundIfReady() async {
-    if (!_googleConnected || _isSyncing) return;
+    if (!_googleConnected || _syncInFlight) return;
     try {
       final key = await _syncKeys.loadKey();
       if (key == null) return;
@@ -310,6 +337,7 @@ class AppState extends ChangeNotifier {
   /// Call on app resume to refresh date-sensitive views (e.g. midnight rollover) and sync silently.
   void onAppResumed() {
     _pushWidgetSnapshot();
+    _rescheduleNotifications();
     notifyListeners();
     syncInBackgroundIfReady();
   }
@@ -522,6 +550,7 @@ class AppState extends ChangeNotifier {
         'habitLogs': _habitLogs.map((l) => l.toJson()).toList(),
         'prayerTimes': _prayerTimes,
         'prayerLogs': _prayerLogs,
+        'prayerUpdatedAt': _prayerUpdatedAt,
         'projects': _projects.map((p) => p.toJson()).toList(),
         'focusSessions': _focusSessions.map((s) => s.toJson()).toList(),
         'vaultConfig': _vaultConfig?.toJson(),
@@ -546,7 +575,7 @@ class AppState extends ChangeNotifier {
 
   /// Interactive Google sign-in (OAuth2 + PKCE). Then performs a first sync.
   Future<SyncResult> connectGoogle() async {
-    if (_isSyncing) return const SyncResult(SyncStatus.error, 'Sync already in progress');
+    if (_syncInFlight) return const SyncResult(SyncStatus.error, 'Sync already in progress');
     try {
       final account = await _googleAuth.signIn();
       _googleConnected = true;
@@ -597,9 +626,13 @@ class AppState extends ChangeNotifier {
   }
 
   Future<SyncResult> syncWithGoogleDrive({bool silent = false}) async {
-    if (_isSyncing) return const SyncResult(SyncStatus.error, 'Sync already in progress');
-    _isSyncing = true;
-    notifyListeners();
+    if (_syncInFlight) return const SyncResult(SyncStatus.error, 'Sync already in progress');
+    _syncInFlight = true;
+    final startRevision = _localRevision;
+    if (!silent) {
+      _isManualSyncing = true;
+      notifyListeners();
+    }
     try {
       var accessToken = await _googleAuth.getAccessToken();
       if (accessToken == null) {
@@ -670,8 +703,16 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       return const SyncResult(SyncStatus.error, 'Sync failed. Your local data is safe.');
     } finally {
-      _isSyncing = false;
+      _syncInFlight = false;
+      _isManualSyncing = false;
       notifyListeners();
+      // If the user made new edits while sync was in-flight, push those edits right away.
+      if (_localRevision != startRevision && _googleConnected) {
+        _autoSyncTimer?.cancel();
+        _autoSyncTimer = Timer(const Duration(seconds: 2), () {
+          syncInBackgroundIfReady();
+        });
+      }
     }
   }
 
@@ -706,6 +747,10 @@ class AppState extends ChangeNotifier {
         ),
       );
     }
+    if (merged['prayerUpdatedAt'] is Map) {
+      _prayerUpdatedAt = (merged['prayerUpdatedAt'] as Map)
+          .map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
     if (merged['vaultConfig'] is Map) {
       _vaultConfig = VaultConfig.fromJson(
         Map<String, dynamic>.from(merged['vaultConfig'] as Map),
@@ -724,8 +769,10 @@ class AppState extends ChangeNotifier {
     await _store.saveProjects(_projects);
     await _store.savePrayerTimes(_prayerTimes);
     await _store.savePrayerLogs(_prayerLogs);
+    await _store.savePrayerUpdatedAt(_prayerUpdatedAt);
     await _store.saveJournalRecords(_journalRecords);
     _pushWidgetSnapshot();
+    _rescheduleNotifications();
     notifyListeners();
   }
 
@@ -750,6 +797,7 @@ class AppState extends ChangeNotifier {
     _projects.add(ProjectTag(id: id, name: clean, colorValue: colorValue));
     await _store.saveProjects(_projects);
     SoundService.playCreate();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -757,17 +805,43 @@ class AppState extends ChangeNotifier {
     _projects.removeWhere((p) => p.id == id);
     if (_selectedProjectFilter == id) _selectedProjectFilter = null;
     await _store.saveProjects(_projects);
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  Future<void> setThemePreset(ArcThemePreset preset) async {
+    _themePreset = preset;
+    await _store.saveThemeMode(preset.name);
     notifyListeners();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
-    _themeMode = mode;
-    await _store.saveThemeMode(mode == ThemeMode.light ? 'light' : 'dark');
-    notifyListeners();
+    await setThemePreset(mode == ThemeMode.light ? ArcThemePreset.light : ArcThemePreset.dark);
   }
 
   Future<void> toggleThemeMode() async {
-    await setThemeMode(_themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
+    await setThemePreset(
+      _themePreset == ArcThemePreset.light ? ArcThemePreset.dark : ArcThemePreset.light,
+    );
+  }
+
+  Future<void> setNotificationsEnabled(bool value) async {
+    if (value) {
+      await NotificationService.requestPermissions();
+    }
+    _notificationsEnabled = value;
+    await _store.saveNotificationsEnabled(value);
+    _rescheduleNotifications();
+    notifyListeners();
+  }
+
+  Future<void> sendTestNotification() async {
+    await NotificationService.requestPermissions();
+    await NotificationService.showNow(
+      id: 9999,
+      title: 'My Arc Reminders Active',
+      body: 'Tasks, calendar events, and prayer reminders are ready.',
+    );
   }
 
   Future<void> setSoundEnabled(bool value) async {
@@ -821,11 +895,27 @@ class AppState extends ChangeNotifier {
     final key = dateKey(day);
     _prayerLogs.putIfAbsent(key, () => {});
     _prayerLogs[key]![prayerName] = status.name;
+    _prayerUpdatedAt['$key|$prayerName'] = DateTime.now().toUtc().toIso8601String();
     await _store.savePrayerLogs(_prayerLogs);
-    if (status.isCompleted) SoundService.playComplete();
+    await _store.savePrayerUpdatedAt(_prayerUpdatedAt);
+    if (status.isCompleted) {
+      SoundService.playComplete();
+    } else {
+      SoundService.playUndo();
+    }
     _pushWidgetSnapshot();
     _scheduleAutoSync();
     notifyListeners();
+  }
+
+  /// Instant 1-tap toggle for Today's Namaz pills (done <-> none on the very first tap).
+  Future<void> togglePrayerQuick(DateTime day, String prayerName) async {
+    final current = prayerStatusFor(day, prayerName);
+    await setPrayerStatus(
+      day,
+      prayerName,
+      current.isCompleted ? PrayerStatus.none : PrayerStatus.onTime,
+    );
   }
 
   Future<void> cyclePrayerStatus(DateTime day, String prayerName) async {
@@ -844,6 +934,8 @@ class AppState extends ChangeNotifier {
   Future<void> updatePrayerTime(String prayerName, String hhMm) async {
     _prayerTimes[prayerName] = hhMm;
     await _store.savePrayerTimes(_prayerTimes);
+    _rescheduleNotifications();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -950,6 +1042,7 @@ class AppState extends ChangeNotifier {
     await _store.saveTasks(_tasks);
     SoundService.playCreate();
     _pushWidgetSnapshot();
+    _rescheduleNotifications();
     _scheduleAutoSync();
     notifyListeners();
     return task;
@@ -961,6 +1054,7 @@ class AppState extends ChangeNotifier {
     _tasks[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
+    _rescheduleNotifications();
     _scheduleAutoSync();
     notifyListeners();
   }
@@ -979,7 +1073,11 @@ class AppState extends ChangeNotifier {
       updatedAt: nowUtc,
     );
 
-    if (completing) SoundService.playComplete();
+    if (completing) {
+      SoundService.playComplete();
+    } else {
+      SoundService.playUndo();
+    }
 
     DateTime? nextDate;
     String? spawnedId;
@@ -1008,6 +1106,7 @@ class AppState extends ChangeNotifier {
 
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
+    _rescheduleNotifications();
     _scheduleAutoSync();
     notifyListeners();
     return TaskToggleResult(
@@ -1035,7 +1134,9 @@ class AppState extends ChangeNotifier {
       }
     }
     await _store.saveTasks(_tasks);
+    SoundService.playUndo();
     _pushWidgetSnapshot();
+    _rescheduleNotifications();
     _scheduleAutoSync();
     notifyListeners();
   }
@@ -1090,6 +1191,9 @@ class AppState extends ChangeNotifier {
     _events.insert(0, event);
     await _store.saveEvents(_events);
     SoundService.playCreate();
+    _pushWidgetSnapshot();
+    _rescheduleNotifications();
+    _scheduleAutoSync();
     notifyListeners();
     return event;
   }
@@ -1099,6 +1203,9 @@ class AppState extends ChangeNotifier {
     if (idx == -1) return;
     _events[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
     await _store.saveEvents(_events);
+    _pushWidgetSnapshot();
+    _rescheduleNotifications();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -1107,6 +1214,9 @@ class AppState extends ChangeNotifier {
     if (idx == -1) return;
     _events[idx] = _events[idx].copyWith(deletedAt: DateTime.now().toUtc());
     await _store.saveEvents(_events);
+    _pushWidgetSnapshot();
+    _rescheduleNotifications();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -1293,6 +1403,15 @@ class AppState extends ChangeNotifier {
     _focusSessions.insert(0, session);
     await _store.saveFocusSessions(_focusSessions);
     SoundService.playTimerDone();
+    if (_notificationsEnabled) {
+      NotificationService.showNow(
+        id: 7777,
+        title: 'Focus session complete',
+        body: '${session.title} — great work!',
+      );
+    }
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -1434,6 +1553,7 @@ class AppState extends ChangeNotifier {
 
     await _store.saveJournalRecords(_journalRecords);
     SoundService.playCreate();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -1452,6 +1572,7 @@ class AppState extends ChangeNotifier {
         deletedAt: DateTime.now().toUtc(),
       );
       await _store.saveJournalRecords(_journalRecords);
+      _scheduleAutoSync();
     }
     _unlockedJournalEntries.removeWhere((e) => e.id == id);
     notifyListeners();

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
-/// Refined Midnight Arc × Things 3 × Linear design system.
-/// Harmonizes directly with the My Arc emblem (deep obsidian-navy + luminous emerald/sky/amber arc)
-/// with generous, readable Android & Desktop typography and airy spacing.
+/// Three carefully crafted themes:
+/// - [light]: Crisp warm paper Pearl (daytime clarity)
+/// - [dim]: Twilight Slate (soft in-between charcoal — zero stark black glare)
+/// - [dark]: Deep Midnight Obsidian (AMOLED-friendly, matches the My Arc emblem)
+enum ArcThemePreset { light, dim, dark }
+
 class ArcColors {
   static const emerald = Color(0xFF10B981);
   static const sky = Color(0xFF38BDF8);
@@ -12,10 +15,9 @@ class ArcColors {
   static const coral = Color(0xFFFB7185);
   static const teal = Color(0xFF14B8A6);
 
-  // Signature Arc gradient
   static const arcGradient = [emerald, sky, amber];
 
-  // Light mode (crisp warm pearl + pure white elevated cards)
+  // Light mode (warm paper pearl + pure elevated cards)
   static const lightCanvas = Color(0xFFF5F7FB);
   static const lightSurface = Color(0xFFFFFFFF);
   static const lightSurfaceSubtle = Color(0xFFEDF1F7);
@@ -23,7 +25,15 @@ class ArcColors {
   static const lightTextPrimary = Color(0xFF0F172A);
   static const lightTextSecondary = Color(0xFF64748B);
 
-  // Dark mode (deep midnight obsidian-navy matching the My Arc icon)
+  // Dim / Twilight mode (soft, calm in-between slate — like Discord Dim / TickTick Dusk)
+  static const dimCanvas = Color(0xFF171C26);
+  static const dimSurface = Color(0xFF202736);
+  static const dimSurfaceSubtle = Color(0xFF293245);
+  static const dimBorder = Color(0xFF333F56);
+  static const dimTextPrimary = Color(0xFFF1F5F9);
+  static const dimTextSecondary = Color(0xFF9BA8BE);
+
+  // Dark mode (deep midnight obsidian-navy)
   static const darkCanvas = Color(0xFF080B11);
   static const darkSurface = Color(0xFF101521);
   static const darkSurfaceSubtle = Color(0xFF171E2E);
@@ -33,6 +43,14 @@ class ArcColors {
 }
 
 class ArcTheme {
+  static ThemeData forPreset(ArcThemePreset preset) {
+    return switch (preset) {
+      ArcThemePreset.light => light(),
+      ArcThemePreset.dim => dim(),
+      ArcThemePreset.dark => dark(),
+    };
+  }
+
   static ThemeData light() {
     const colorScheme = ColorScheme.light(
       primary: ArcColors.lightTextPrimary,
@@ -53,6 +71,29 @@ class ArcTheme {
       border: ArcColors.lightBorder,
       textPrimary: ArcColors.lightTextPrimary,
       textSecondary: ArcColors.lightTextSecondary,
+    );
+  }
+
+  static ThemeData dim() {
+    const colorScheme = ColorScheme.dark(
+      primary: ArcColors.dimTextPrimary,
+      onPrimary: ArcColors.dimCanvas,
+      secondary: ArcColors.emerald,
+      tertiary: ArcColors.amber,
+      surface: ArcColors.dimSurface,
+      onSurface: ArcColors.dimTextPrimary,
+      outline: ArcColors.dimBorder,
+    );
+
+    return _buildTheme(
+      brightness: Brightness.dark,
+      colorScheme: colorScheme,
+      canvas: ArcColors.dimCanvas,
+      surface: ArcColors.dimSurface,
+      surfaceSubtle: ArcColors.dimSurfaceSubtle,
+      border: ArcColors.dimBorder,
+      textPrimary: ArcColors.dimTextPrimary,
+      textSecondary: ArcColors.dimTextSecondary,
     );
   }
 

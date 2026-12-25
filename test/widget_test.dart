@@ -252,5 +252,52 @@ void main() {
       expect(state.todayTasks.any((t) => t.id == added.id), isTrue);
       expect(state.upcomingTasks.any((t) => t.id == res.spawnedNextId), isFalse);
     });
+
+    test('LWW sync never resurrects cleared Namaz prayers or deleted tasks/events', () {
+      final local = {
+        'tasks': [
+          {
+            'id': 't1',
+            'title': 'Deleted locally',
+            'updatedAt': '2026-12-25T12:00:00Z',
+            'deletedAt': '2026-12-25T12:00:00Z',
+          }
+        ],
+        'prayerLogs': {
+          '2026-12-25': {'Fajr': 'none', 'Dhuhr': 'onTime'},
+        },
+        'prayerUpdatedAt': {
+          '2026-12-25|Fajr': '2026-12-25T12:05:00Z', // Cleared AFTER remote!
+          '2026-12-25|Dhuhr': '2026-12-25T11:00:00Z',
+        },
+      };
+      final remote = {
+        'tasks': [
+          {
+            'id': 't1',
+            'title': 'Deleted locally',
+            'updatedAt': '2026-12-25T10:00:00Z',
+            'deletedAt': null,
+          }
+        ],
+        'prayerLogs': {
+          '2026-12-25': {'Fajr': 'onTime', 'Dhuhr': 'jamaah'},
+        },
+        'prayerUpdatedAt': {
+          '2026-12-25|Fajr': '2026-12-25T09:00:00Z', // Older remote value
+          '2026-12-25|Dhuhr': '2026-12-25T12:10:00Z', // Newer remote value
+        },
+      };
+
+      final merged = SyncEngine.mergeSnapshots(local, remote);
+      final prayers = merged['prayerLogs'] as Map<String, Map<String, String>>;
+      // Local cleared Fajr is newer -> MUST stay 'none' (no resurrection!)
+      expect(prayers['2026-12-25']!['Fajr'], 'none');
+      // Remote Jama'ah Dhuhr is newer -> MUST win!
+      expect(prayers['2026-12-25']!['Dhuhr'], 'jamaah');
+      // Deleted task stays deleted!
+      final tasks = merged['tasks'] as List;
+      expect(tasks.first['deletedAt'], '2026-12-25T12:00:00Z');
+    });
   });
 }
