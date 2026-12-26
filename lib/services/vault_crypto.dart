@@ -17,6 +17,9 @@ class VaultConfig {
   /// PBKDF2-HMAC-SHA256 iteration count. Defaults to 30000 for legacy v1 configs.
   final int kdfIterations;
 
+  /// UTC ISO-8601 timestamp when this vault was created/updated (used for conflict-free sync).
+  final String? updatedAt;
+
   const VaultConfig({
     required this.passphraseSaltB64,
     required this.passphraseWrappedKeyB64,
@@ -27,6 +30,7 @@ class VaultConfig {
     required this.recoveryNonceB64,
     required this.recoveryMacB64,
     this.kdfIterations = 30000,
+    this.updatedAt,
   });
 
   Map<String, dynamic> toJson() => {
@@ -39,6 +43,7 @@ class VaultConfig {
         'recoveryNonceB64': recoveryNonceB64,
         'recoveryMacB64': recoveryMacB64,
         'kdfIterations': kdfIterations,
+        if (updatedAt != null) 'updatedAt': updatedAt,
       };
 
   factory VaultConfig.fromJson(Map<String, dynamic> json) => VaultConfig(
@@ -51,6 +56,7 @@ class VaultConfig {
         recoveryNonceB64: json['recoveryNonceB64'] as String,
         recoveryMacB64: json['recoveryMacB64'] as String,
         kdfIterations: (json['kdfIterations'] as num?)?.toInt() ?? 30000,
+        updatedAt: json['updatedAt'] as String?,
       );
 }
 
@@ -150,6 +156,7 @@ class VaultCrypto {
       recoveryNonceB64: base64Encode(recBox.nonce),
       recoveryMacB64: base64Encode(recBox.mac.bytes),
       kdfIterations: iterations,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
 
     return VaultSetupResult(

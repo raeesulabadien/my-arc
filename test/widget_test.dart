@@ -305,6 +305,44 @@ void main() {
       final tasks = merged['tasks'] as List;
       expect(tasks.first['deletedAt'], '2026-12-25T12:00:00Z');
     });
+
+    test('LWW sync propagates Journal Vault reset and recreation across devices', () {
+      // Case 1: Windows has an older vault; Android resets it (vaultConfig: null, newer vaultUpdatedAt)
+      final winOld = {
+        'vaultConfig': {'passphraseSaltB64': 'OLD_SALT', 'updatedAt': '2026-12-20T10:00:00Z'},
+        'vaultUpdatedAt': '2026-12-20T10:00:00Z',
+        'encryptedJournal': [
+          {'id': 'j1', 'updatedAt': '2026-12-20T11:00:00Z', 'deletedAt': null},
+        ],
+      };
+      final androidReset = {
+        'vaultConfig': null,
+        'vaultUpdatedAt': '2026-12-26T12:00:00Z',
+        'encryptedJournal': [
+          {
+            'id': 'j1',
+            'updatedAt': '2026-12-26T12:00:00Z',
+            'deletedAt': '2026-12-26T12:00:00Z',
+          },
+        ],
+      };
+      final mergedReset = SyncEngine.mergeSnapshots(winOld, androidReset);
+      expect(mergedReset['vaultConfig'], isNull);
+      expect(mergedReset['vaultUpdatedAt'], '2026-12-26T12:00:00Z');
+      expect((mergedReset['encryptedJournal'] as List).first['deletedAt'], isNotNull);
+
+      // Case 2: Android creates a fresh vault after reset -> Windows adopts Android's new vaultConfig
+      final androidNew = {
+        'vaultConfig': {'passphraseSaltB64': 'NEW_SALT', 'updatedAt': '2026-12-26T12:05:00Z'},
+        'vaultUpdatedAt': '2026-12-26T12:05:00Z',
+        'encryptedJournal': [
+          {'id': 'j2', 'updatedAt': '2026-12-26T12:06:00Z', 'deletedAt': null},
+        ],
+      };
+      final mergedNew = SyncEngine.mergeSnapshots(winOld, androidNew);
+      expect((mergedNew['vaultConfig'] as Map)['passphraseSaltB64'], 'NEW_SALT');
+      expect(mergedNew['vaultUpdatedAt'], '2026-12-26T12:05:00Z');
+    });
   });
 
   group('v3 Upgrades: Notes Catcher, Adaptive NLP, Journal Auto-Lock & Search Isolation', () {

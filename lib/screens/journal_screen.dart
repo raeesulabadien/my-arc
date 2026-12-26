@@ -376,21 +376,7 @@ class _JournalScreenState extends State<JournalScreen> {
         Row(
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.verified_user_rounded, size: 13, color: ArcColors.violet),
-                      const SizedBox(width: 5),
-                      Text('AES-256 ENCRYPTED • AUTO-LOCKS ON CLOSE',
-                          style: theme.textTheme.labelMedium),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text('Private Journal', style: theme.textTheme.headlineMedium),
-                ],
-              ),
+              child: Text('Private Journal', style: theme.textTheme.headlineMedium),
             ),
             OutlinedButton.icon(
               onPressed: state.lockJournalVault,
@@ -402,10 +388,6 @@ class _JournalScreenState extends State<JournalScreen> {
               onPressed: () => _openEditor(context),
               icon: const Icon(Icons.edit_outlined, size: 15),
               label: const Text('Write'),
-              style: FilledButton.styleFrom(
-                backgroundColor: ArcColors.violet,
-                foregroundColor: Colors.white,
-              ),
             ),
           ],
         ),

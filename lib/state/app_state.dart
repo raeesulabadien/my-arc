@@ -106,6 +106,7 @@ class AppState extends ChangeNotifier {
 
   // Phase 3: Encrypted Journal Vault (plaintext ONLY in RAM while unlocked)
   VaultConfig? _vaultConfig;
+  String? _vaultUpdatedAt;
   List<EncryptedJournalRecord> _journalRecords = [];
   SecretKey? _unlockedVaultKey;
   List<JournalEntry> _unlockedJournalEntries = [];
@@ -131,6 +132,7 @@ class AppState extends ChangeNotifier {
   VaultConfig? _pendingRemoteVault;
   bool _googleConnected = false;
   Timer? _autoSyncTimer;
+  Timer? _syncPollTimer;
   bool _miniWidgetMode = false;
 
   // Timestamp-based Focus Timer (isolated ValueNotifier tick so other screens never rebuild every second!)
@@ -168,6 +170,7 @@ class AppState extends ChangeNotifier {
     _prayerLogs = _store.loadPrayerLogs();
     _prayerUpdatedAt = _store.loadPrayerUpdatedAt();
     _vaultConfig = _store.loadVaultConfig();
+    _vaultUpdatedAt = _store.loadVaultUpdatedAt() ?? _vaultConfig?.updatedAt;
     _journalRecords = _store.loadJournalRecords();
     final savedTheme = _store.loadThemeMode();
     _themePreset = switch (savedTheme) {
@@ -189,6 +192,9 @@ class AppState extends ChangeNotifier {
     _userPhotoUrl = profile['photoUrl'] ?? '';
 
     _googleConnected = await _googleAuth.hasSession();
+    if (_googleConnected) {
+      _startSyncPolling();
+    }
 
     _onboardingCompleted = alreadyOnboarded;
     if (forceShowOnboarding != null) {
@@ -445,14 +451,53 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// Debounced background sync after edits (100% quiet — never spins UI or interrupts user).
+  /// Debounced background sync after edits (fast 2s Todoist-style push — never interrupts UI).
   void _scheduleAutoSync() {
     _localRevision++;
     if (!_googleConnected) return;
     _autoSyncTimer?.cancel();
-    _autoSyncTimer = Timer(const Duration(seconds: 5), () {
+    _autoSyncTimer = Timer(const Duration(seconds: 2), () {
       syncInBackgroundIfReady();
     });
+  }
+
+  /// Starts lightweight foreground polling (every 12s) that checks Drive's `modifiedTime`
+  /// (~200 bytes) and only downloads/merges when another device pushed an update.
+  void _startSyncPolling() {
+    _syncPollTimer?.cancel();
+    if (!_googleConnected || SoundService.testSilentOverride) return;
+    _syncPollTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+      pollRemoteChangesIfReady();
+    });
+  }
+
+  void _stopSyncPolling() {
+    _syncPollTimer?.cancel();
+    _syncPollTimer = null;
+  }
+
+  /// Checks if Drive's sync file changed on another device; if so, pulls & merges silently.
+  Future<void> pollRemoteChangesIfReady() async {
+    if (!_googleConnected || _syncInFlight) return;
+    try {
+      final key = await _syncKeys.loadKey();
+      if (key == null) return;
+      var token = await _googleAuth.getAccessToken();
+      if (token == null) return;
+      String? remoteMod;
+      try {
+        remoteMod = await SyncEngine.getRemoteModifiedTime(token);
+      } on DriveUnauthorizedException {
+        token = await _googleAuth.getAccessToken(forceRefresh: true);
+        if (token == null) return;
+        remoteMod = await SyncEngine.getRemoteModifiedTime(token);
+      }
+      if (remoteMod != null && remoteMod != SyncEngine.lastKnownModifiedTime) {
+        await syncWithGoogleDrive(silent: true);
+      }
+    } catch (_) {
+      // Transient offline / socket blip during background poll — retry cleanly next tick.
+    }
   }
 
   /// Silently syncs with Google Drive if already signed in and the sync vault key is unlocked.
@@ -470,12 +515,16 @@ class AppState extends ChangeNotifier {
     _pushWidgetSnapshot();
     _rescheduleNotifications();
     notifyListeners();
-    syncInBackgroundIfReady();
+    if (_googleConnected) {
+      _startSyncPolling();
+      syncInBackgroundIfReady();
+    }
   }
 
   /// Automatically locks the private Encrypted Journal Vault and wipes plaintext from RAM
-  /// whenever the app is minimized, hidden, or closed!
+  /// whenever the app is minimized, hidden, or closed! Also pauses foreground sync polling.
   void onAppBackgrounded() {
+    _stopSyncPolling();
     if (_unlockedVaultKey != null || _unlockedJournalEntries.isNotEmpty) {
       lockJournalVault();
     }
@@ -744,6 +793,7 @@ class AppState extends ChangeNotifier {
         'notes': _notes.map((n) => n.toJson()).toList(),
         'nlpMemory': _nlpMemory,
         'vaultConfig': _vaultConfig?.toJson(),
+        if (_vaultUpdatedAt != null) 'vaultUpdatedAt': _vaultUpdatedAt,
         'encryptedJournal': _journalRecords.map((r) => r.toJson()).toList(),
       };
 
@@ -777,6 +827,7 @@ class AppState extends ChangeNotifier {
         );
       }
       notifyListeners();
+      _startSyncPolling();
     } catch (e) {
       return SyncResult(SyncStatus.error,
           e is GoogleAuthException ? e.message : 'Google sign-in failed');
@@ -788,6 +839,7 @@ class AppState extends ChangeNotifier {
   /// Local data is kept; the encrypted file in Drive is untouched.
   Future<void> disconnectGoogle() async {
     _autoSyncTimer?.cancel();
+    _stopSyncPolling();
     await _googleAuth.signOut();
     await _syncKeys.clear();
     SyncEngine.clearCache();
@@ -837,6 +889,9 @@ class AppState extends ChangeNotifier {
       var accessToken = await _googleAuth.getAccessToken();
       if (accessToken == null) {
         _googleConnected = await _googleAuth.hasSession();
+    if (_googleConnected) {
+      _startSyncPolling();
+    }
         return _recordSyncResult(_googleConnected
             ? const SyncResult(SyncStatus.error, 'Offline — will retry sync when connected.')
             : const SyncResult(SyncStatus.signInRequired, 'Google session expired. Please sign in again.'));
@@ -850,6 +905,9 @@ class AppState extends ChangeNotifier {
         accessToken = await _googleAuth.getAccessToken(forceRefresh: true);
         if (accessToken == null) {
           _googleConnected = await _googleAuth.hasSession();
+    if (_googleConnected) {
+      _startSyncPolling();
+    }
           return _recordSyncResult(const SyncResult(
               SyncStatus.signInRequired, 'Google session expired. Please sign in again.'));
         }
@@ -903,8 +961,24 @@ class AppState extends ChangeNotifier {
       return _recordSyncResult(
           const SyncResult(SyncStatus.error, 'Could not upload to Google Drive. Try again.'));
     } catch (e) {
-      return _recordSyncResult(
-          SyncResult(SyncStatus.error, 'Sync failed (${e.runtimeType}). Your local data is safe.'));
+      final raw = e.toString().toLowerCase();
+      final isTransientNet = raw.contains('socket') ||
+          raw.contains('clientexception') ||
+          raw.contains('timeout') ||
+          raw.contains('handshake') ||
+          raw.contains('failed host lookup') ||
+          raw.contains('connection closed');
+      if (silent && isTransientNet) {
+        // Silent background sync hit a temporary network/socket blip — retry automatically on next tick.
+        return const SyncResult(
+            SyncStatus.error, 'Offline — will sync automatically when connected.');
+      }
+      return _recordSyncResult(SyncResult(
+        SyncStatus.error,
+        isTransientNet
+            ? 'Network temporarily unavailable — will sync automatically when connected.'
+            : 'Sync failed (${e.runtimeType}). Your local data is safe.',
+      ));
     } finally {
       _syncInFlight = false;
       _isManualSyncing = false;
@@ -963,15 +1037,57 @@ class AppState extends ChangeNotifier {
       _prayerUpdatedAt = (merged['prayerUpdatedAt'] as Map)
           .map((k, v) => MapEntry(k.toString(), v.toString()));
     }
+    final prevVaultSalt = _vaultConfig?.passphraseSaltB64;
+    if (merged['vaultUpdatedAt'] is String &&
+        (merged['vaultUpdatedAt'] as String).isNotEmpty) {
+      _vaultUpdatedAt = merged['vaultUpdatedAt'] as String;
+      await _store.saveVaultUpdatedAt(_vaultUpdatedAt!);
+    }
     if (merged['vaultConfig'] is Map) {
-      _vaultConfig = VaultConfig.fromJson(
+      final incomingVault = VaultConfig.fromJson(
         Map<String, dynamic>.from(merged['vaultConfig'] as Map),
       );
-      await _store.saveVaultConfig(_vaultConfig!);
+      _vaultConfig = incomingVault;
+      await _store.saveVaultConfig(incomingVault);
+      // If another device reset/recreated the Journal Vault with a different key, lock locally.
+      if (prevVaultSalt != null &&
+          prevVaultSalt != incomingVault.passphraseSaltB64) {
+        _unlockedVaultKey = null;
+        _unlockedJournalEntries = [];
+      }
+    } else if (merged.containsKey('vaultConfig') &&
+        merged['vaultConfig'] == null &&
+        merged['vaultUpdatedAt'] != null) {
+      // Another device explicitly reset the Journal Vault — mirror that reset cleanly here.
+      _vaultConfig = null;
+      _unlockedVaultKey = null;
+      _unlockedJournalEntries = [];
+      await _store.clearVaultConfig();
     }
     _journalRecords = (merged['encryptedJournal'] as List<dynamic>? ?? const [])
         .map((e) => EncryptedJournalRecord.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
+
+    // If the journal is currently unlocked with the matching key, live-refresh decrypted entries!
+    if (_unlockedVaultKey != null && _vaultConfig != null) {
+      final decrypted = <JournalEntry>[];
+      for (final rec in _journalRecords.where((r) => !r.isDeleted)) {
+        try {
+          final clearJsonStr = await VaultCrypto.decryptText(
+            EncryptedPayload(
+              ciphertextB64: rec.ciphertextB64,
+              nonceB64: rec.nonceB64,
+              macB64: rec.macB64,
+            ),
+            _unlockedVaultKey!,
+          );
+          final map = jsonDecode(clearJsonStr) as Map<String, dynamic>;
+          decrypted.add(JournalEntry.fromDecrypted(record: rec, contentJson: map));
+        } catch (_) {}
+      }
+      decrypted.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      _unlockedJournalEntries = decrypted;
+    }
 
     await _store.saveTasks(_tasks);
     await _store.saveEvents(_events);
@@ -1085,15 +1201,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> setThemePreset(ArcThemePreset preset) async {
     _themePreset = preset;
-    await _store.saveThemeMode(preset.name);
     notifyListeners();
+    await _store.saveThemeMode(preset.name);
   }
 
   Future<void> setAccentPreset(ArcAccentPreset preset) async {
     _accentPreset = preset;
+    notifyListeners();
     await _store.saveAccentPreset(preset.name);
     _pushWidgetSnapshot();
-    notifyListeners();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -1188,16 +1304,16 @@ class AppState extends ChangeNotifier {
     _prayerLogs.putIfAbsent(key, () => {});
     _prayerLogs[key]![prayerName] = status.name;
     _prayerUpdatedAt['$key|$prayerName'] = DateTime.now().toUtc().toIso8601String();
-    await _store.savePrayerLogs(_prayerLogs);
-    await _store.savePrayerUpdatedAt(_prayerUpdatedAt);
     if (status.isCompleted) {
       SoundService.playComplete();
     } else {
       SoundService.playUndo();
     }
+    notifyListeners();
+    await _store.savePrayerLogs(_prayerLogs);
+    await _store.savePrayerUpdatedAt(_prayerUpdatedAt);
     _pushWidgetSnapshot();
     _scheduleAutoSync();
-    notifyListeners();
   }
 
   /// Instant 1-tap toggle for Today's Namaz pills (done <-> none on the very first tap).
@@ -1585,11 +1701,11 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    notifyListeners();
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
     _rescheduleNotifications();
     _scheduleAutoSync();
-    notifyListeners();
     return TaskToggleResult(
       completed: completing,
       nextDueDate: nextDate,
@@ -1614,22 +1730,22 @@ class AppState extends ChangeNotifier {
         _tasks[sIdx] = _tasks[sIdx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
       }
     }
-    await _store.saveTasks(_tasks);
     SoundService.playUndo();
+    notifyListeners();
+    await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
     _rescheduleNotifications();
     _scheduleAutoSync();
-    notifyListeners();
   }
 
   Future<void> toggleHighlight(String id) async {
     final idx = _tasks.indexWhere((t) => t.id == id);
     if (idx == -1) return;
     _tasks[idx] = _tasks[idx].copyWith(isHighlight: !_tasks[idx].isHighlight);
+    notifyListeners();
     await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
     _scheduleAutoSync();
-    notifyListeners();
   }
 
   Future<void> deleteTask(String id) async {
@@ -1637,11 +1753,11 @@ class AppState extends ChangeNotifier {
     if (idx == -1) return;
     final nowUtc = DateTime.now().toUtc();
     _tasks[idx] = _tasks[idx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
-    await _store.saveTasks(_tasks);
     SoundService.playClear();
+    notifyListeners();
+    await _store.saveTasks(_tasks);
     _pushWidgetSnapshot();
     _scheduleAutoSync();
-    notifyListeners();
   }
 
   // --- Calendar Event Mutations ---
@@ -1930,21 +2046,25 @@ class AppState extends ChangeNotifier {
 
   Future<String> setupJournalVault(String passphrase) async {
     final result = await VaultCrypto.createVault(passphrase);
+    final nowIso = result.config.updatedAt ?? DateTime.now().toUtc().toIso8601String();
     _vaultConfig = result.config;
+    _vaultUpdatedAt = nowIso;
     _unlockedVaultKey = result.vaultKey;
     _unlockedJournalEntries = [];
+    notifyListeners();
     await _store.saveVaultConfig(result.config);
+    await _store.saveVaultUpdatedAt(nowIso);
     SoundService.playCreate();
     _scheduleAutoSync();
-    notifyListeners();
     return result.recoveryKeyDisplay;
   }
 
   /// Explicitly resets the Journal Vault (when the user forgot their journal passphrase/key).
   /// Marks unreadable encrypted journal records as deleted and clears vault config so the
-  /// user can set up a fresh journal vault without losing tasks, events, notes, or habits.
+  /// user can set up a fresh journal vault — and syncs this reset cleanly across all devices.
   Future<void> resetJournalVault() async {
     final nowUtc = DateTime.now().toUtc();
+    final nowIso = nowUtc.toIso8601String();
     _journalRecords = _journalRecords
         .map((r) => r.isDeleted
             ? r
@@ -1960,12 +2080,15 @@ class AppState extends ChangeNotifier {
               ))
         .toList();
     _vaultConfig = null;
+    _vaultUpdatedAt = nowIso;
     _unlockedVaultKey = null;
     _unlockedJournalEntries = [];
-    await _store.clearVaultConfig();
-    await _store.saveJournalRecords(_journalRecords);
     SoundService.playClear();
     notifyListeners();
+    await _store.clearVaultConfig();
+    await _store.saveVaultUpdatedAt(nowIso);
+    await _store.saveJournalRecords(_journalRecords);
+    _scheduleAutoSync();
   }
 
   Future<bool> unlockJournalVault(String secret) async {
@@ -2096,6 +2219,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _ticker?.cancel();
     _autoSyncTimer?.cancel();
+    _syncPollTimer?.cancel();
     focusTick.dispose();
     super.dispose();
   }

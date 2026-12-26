@@ -28,6 +28,7 @@ class LocalStore {
   static const _notificationsKey = 'my_arc_notifications_enabled_v1';
   static const _profileKey = 'my_arc_profile_v1';
   static const _vaultConfigKey = 'my_arc_vault_config_v1';
+  static const _vaultUpdatedAtKey = 'my_arc_vault_updated_at_v1';
   static const _journalRecordsKey = 'my_arc_journal_records_v1';
   static const _notesKey = 'my_arc_notes_v1';
   static const _nlpMemoryKey = 'my_arc_nlp_memory_v1';
@@ -192,6 +193,12 @@ class LocalStore {
 
   Future<void> clearVaultConfig() async {
     await _prefs.remove(_vaultConfigKey);
+  }
+
+  String? loadVaultUpdatedAt() => _prefs.getString(_vaultUpdatedAtKey);
+
+  Future<void> saveVaultUpdatedAt(String isoUtc) async {
+    await _prefs.setString(_vaultUpdatedAtKey, isoUtc);
   }
 
   List<EncryptedJournalRecord> loadJournalRecords() {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
@@ -14,10 +15,56 @@ class SyncEngine {
   static const int schemaVersion = 3;
 
   static String? _cachedFileId;
+  static String? _lastKnownModifiedTime;
 
-  /// Clears cached Drive file ID (call on sign-out / account switch).
+  /// Clears cached Drive file ID & modifiedTime (call on sign-out / account switch).
   static void clearCache() {
     _cachedFileId = null;
+    _lastKnownModifiedTime = null;
+  }
+
+  static String? get lastKnownModifiedTime => _lastKnownModifiedTime;
+
+  /// Runs an HTTP request with automatic retry on transient socket/network blips.
+  /// Uses a fresh [http.Client] per attempt (when no mock client is injected) so stale
+  /// pooled sockets after sleep or Wi-Fi switches never trigger repeated ClientSocketException.
+  static Future<http.Response> _sendWithRetry(
+    Future<http.Response> Function(http.Client c) request, {
+    http.Client? client,
+    int maxRetries = 2,
+  }) async {
+    Object? lastError;
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      final ownsClient = client == null;
+      final activeClient = client ?? http.Client();
+      try {
+        final res = await request(activeClient);
+        if (res.statusCode == 401) throw const DriveUnauthorizedException();
+        // Retry transient Google Drive 5xx / 429 responses
+        final isTransientHttp = res.statusCode == 429 ||
+            (res.statusCode >= 500 && res.statusCode <= 599);
+        if (isTransientHttp && attempt < maxRetries && ownsClient) {
+          await Future<void>.delayed(
+            Duration(milliseconds: 700 * (attempt + 1)),
+          );
+          continue;
+        }
+        return res;
+      } on DriveUnauthorizedException {
+        rethrow;
+      } catch (e) {
+        lastError = e;
+        if (!ownsClient || attempt >= maxRetries) rethrow;
+        await Future<void>.delayed(
+          Duration(milliseconds: 700 * (attempt + 1)),
+        );
+      } finally {
+        if (ownsClient) {
+          activeClient.close();
+        }
+      }
+    }
+    throw lastError ?? Exception('Drive request failed');
   }
 
   /// Merges two lists of JSON records by `id`, keeping whichever has the newer effective
@@ -60,6 +107,43 @@ class SyncEngine {
     ingest(local);
     ingest(remote);
     return merged.values.toList();
+  }
+
+  /// Resolves `vaultConfig` + `vaultUpdatedAt` using Last-Write-Wins UTC timestamps so
+  /// resetting or recreating the Journal Vault on one device ALWAYS propagates cleanly to all devices.
+  static ({dynamic config, String? updatedAt}) _mergeVaultState(
+    Map<String, dynamic> local,
+    Map<String, dynamic> remote,
+  ) {
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    final localCfg = local['vaultConfig'];
+    final remoteCfg = remote['vaultConfig'];
+
+    String? extractTs(Map<String, dynamic> snap, dynamic cfg) {
+      final top = snap['vaultUpdatedAt'] as String?;
+      if (top != null && top.isNotEmpty) return top;
+      if (cfg is Map && cfg['updatedAt'] is String) {
+        return cfg['updatedAt'] as String;
+      }
+      return null;
+    }
+
+    final lRaw = extractTs(local, localCfg);
+    final rRaw = extractTs(remote, remoteCfg);
+    final lTs = DateTime.tryParse(lRaw ?? '') ?? epoch;
+    final rTs = DateTime.tryParse(rRaw ?? '') ?? epoch;
+
+    if (lRaw == null && rRaw == null) {
+      // Legacy snapshots without vaultUpdatedAt: prefer whichever actually has a config
+      return (config: localCfg ?? remoteCfg, updatedAt: null);
+    }
+    if (rTs.isAfter(lTs)) {
+      return (config: remoteCfg, updatedAt: rRaw);
+    }
+    if (lTs.isAfter(rTs)) {
+      return (config: localCfg, updatedAt: lRaw);
+    }
+    return (config: localCfg ?? remoteCfg, updatedAt: lRaw ?? rRaw);
   }
 
   /// Merges two full My Arc JSON snapshots conflict-free.
@@ -137,6 +221,8 @@ class SyncEngine {
           .map((k, v) => MapEntry(k.toString(), v.toString())),
     };
 
+    final vault = _mergeVaultState(local, remote);
+
     return {
       'app': 'My Arc',
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
@@ -155,11 +241,39 @@ class SyncEngine {
       'prayerLogs': mergedPrayers,
       'prayerUpdatedAt': mergedPrayerTs,
       'nlpMemory': mergedNlp,
-      'vaultConfig': local['vaultConfig'] ?? remote['vaultConfig'],
+      'vaultConfig': vault.config,
+      if (vault.updatedAt != null) 'vaultUpdatedAt': vault.updatedAt,
     };
   }
 
   static Map<String, String> _auth(String t) => {'Authorization': 'Bearer $t'};
+
+  /// Lightweight metadata check (~200 bytes) returning the Drive file's `modifiedTime`,
+  /// or null if no remote sync file exists yet. Used for fast foreground auto-polling
+  /// without downloading the full encrypted payload when nothing changed.
+  static Future<String?> getRemoteModifiedTime(
+    String accessToken, {
+    http.Client? client,
+  }) async {
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
+      'q': "name = '$syncFileName' and trashed = false",
+      'fields': 'files(id, modifiedTime)',
+      'spaces': 'appDataFolder',
+    });
+    final res = await _sendWithRetry(
+      (c) => c.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 15)),
+      client: client,
+      maxRetries: 1,
+    );
+    if (res.statusCode != 200) return null;
+    final files = (jsonDecode(res.body)['files'] as List<dynamic>? ?? const []);
+    if (files.isEmpty) {
+      _cachedFileId = null;
+      return null;
+    }
+    _cachedFileId = files.first['id'] as String?;
+    return files.first['modifiedTime'] as String?;
+  }
 
   /// Finds the sync file inside the app's hidden Drive `appDataFolder` (invisible to the user's
   /// normal Drive and to every other app).
@@ -174,11 +288,10 @@ class SyncEngine {
       'fields': 'files(id, name, modifiedTime)',
       'spaces': 'appDataFolder',
     });
-    final res = await (client != null
-            ? client.get(uri, headers: _auth(accessToken))
-            : http.get(uri, headers: _auth(accessToken)))
-        .timeout(const Duration(seconds: 25));
-    if (res.statusCode == 401) throw const DriveUnauthorizedException();
+    final res = await _sendWithRetry(
+      (c) => c.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 25)),
+      client: client,
+    );
     // Never treat an API failure as "no remote file" - that would overwrite remote data.
     if (res.statusCode != 200) throw Exception('Drive lookup failed (${res.statusCode})');
     final files = (jsonDecode(res.body)['files'] as List<dynamic>? ?? const []);
@@ -187,6 +300,7 @@ class SyncEngine {
       return null;
     }
     _cachedFileId = files.first['id'] as String?;
+    _lastKnownModifiedTime = files.first['modifiedTime'] as String? ?? _lastKnownModifiedTime;
     return _cachedFileId;
   }
 
@@ -198,22 +312,21 @@ class SyncEngine {
     var fileId = await _findDriveFileId(accessToken, useCache: true, client: client);
     if (fileId == null) return null;
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
-    var res = await (client != null
-            ? client.get(uri, headers: _auth(accessToken))
-            : http.get(uri, headers: _auth(accessToken)))
-        .timeout(const Duration(seconds: 45));
+    var res = await _sendWithRetry(
+      (c) => c.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 45)),
+      client: client,
+    );
     if (res.statusCode == 404) {
       // Cached file id was deleted remotely — re-query Drive cleanly.
       _cachedFileId = null;
       fileId = await _findDriveFileId(accessToken, useCache: false, client: client);
       if (fileId == null) return null;
       final retryUri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
-      res = await (client != null
-              ? client.get(retryUri, headers: _auth(accessToken))
-              : http.get(retryUri, headers: _auth(accessToken)))
-          .timeout(const Duration(seconds: 45));
+      res = await _sendWithRetry(
+        (c) => c.get(retryUri, headers: _auth(accessToken)).timeout(const Duration(seconds: 45)),
+        client: client,
+      );
     }
-    if (res.statusCode == 401) throw const DriveUnauthorizedException();
     if (res.statusCode != 200) throw Exception('Drive download failed (${res.statusCode})');
     final decoded = jsonDecode(utf8.decode(res.bodyBytes));
     if (decoded is! Map<String, dynamic> || decoded['format'] != 'my_arc_sync') {
@@ -232,15 +345,25 @@ class SyncEngine {
     final bodyBytes = utf8.encode(jsonEncode(envelope));
 
     if (existingId != null) {
-      final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files/$existingId',
-          {'uploadType': 'media'});
+      final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files/$existingId', {
+        'uploadType': 'media',
+        'fields': 'id, modifiedTime',
+      });
       final headers = {..._auth(accessToken), 'Content-Type': 'application/json'};
-      final res = await (client != null
-              ? client.patch(uri, headers: headers, body: bodyBytes)
-              : http.patch(uri, headers: headers, body: bodyBytes))
-          .timeout(const Duration(seconds: 45));
-      if (res.statusCode == 401) throw const DriveUnauthorizedException();
-      if (res.statusCode >= 200 && res.statusCode < 300) return true;
+      final res = await _sendWithRetry(
+        (c) => c
+            .patch(uri, headers: headers, body: bodyBytes)
+            .timeout(const Duration(seconds: 45)),
+        client: client,
+      );
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        try {
+          final updated = jsonDecode(res.body) as Map<String, dynamic>;
+          _lastKnownModifiedTime =
+              updated['modifiedTime'] as String? ?? _lastKnownModifiedTime;
+        } catch (_) {}
+        return true;
+      }
       if (res.statusCode != 404) return false;
       _cachedFileId = null; // 404 -> recreate below
     }
@@ -257,17 +380,23 @@ class SyncEngine {
         'Content-Type: application/json\r\n\r\n'
         '${utf8.decode(bodyBytes)}\r\n'
         '--$boundary--';
-    final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files', {'uploadType': 'multipart'});
+    final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files', {
+      'uploadType': 'multipart',
+      'fields': 'id, modifiedTime',
+    });
     final headers = {..._auth(accessToken), 'Content-Type': 'multipart/related; boundary=$boundary'};
-    final res = await (client != null
-            ? client.post(uri, headers: headers, body: utf8.encode(body))
-            : http.post(uri, headers: headers, body: utf8.encode(body)))
-        .timeout(const Duration(seconds: 45));
-    if (res.statusCode == 401) throw const DriveUnauthorizedException();
+    final res = await _sendWithRetry(
+      (c) => c
+          .post(uri, headers: headers, body: utf8.encode(body))
+          .timeout(const Duration(seconds: 45)),
+      client: client,
+    );
     if (res.statusCode >= 200 && res.statusCode < 300) {
       try {
         final created = jsonDecode(res.body) as Map<String, dynamic>;
         _cachedFileId = created['id'] as String?;
+        _lastKnownModifiedTime =
+            created['modifiedTime'] as String? ?? _lastKnownModifiedTime;
       } catch (_) {}
       return true;
     }

@@ -5,7 +5,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUNDLE_DIR="$REPO_ROOT/build/linux/x64/release/bundle"
 RPM_TOP="$REPO_ROOT/build/rpmbuild"
 OUT_DIR="$REPO_ROOT/build/linux_packages"
-VERSION="3.1.1"
+VERSION="1.0.0"
 
 rm -rf "$RPM_TOP" "$OUT_DIR"
 mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS,BUILDROOT} "$OUT_DIR"
