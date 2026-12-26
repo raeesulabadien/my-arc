@@ -507,15 +507,28 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         ),
                         child: Stack(
                           children: [
-                            // Hour gridlines
+                            // Hour gridlines + 1-tap time-slot scheduling
                             ...List.generate(_totalHours, (i) {
+                              final hour = _startHour + i;
                               return Positioned(
                                 top: i * hourHeight,
                                 left: 0,
                                 right: 0,
-                                child: Divider(
-                                  height: 1,
-                                  color: theme.colorScheme.outline.withValues(alpha: 0.55),
+                                height: hourHeight,
+                                child: InkWell(
+                                  onTap: () => showQuickAddSheet(
+                                    context,
+                                    defaultDate: day,
+                                    defaultStartMinutes: hour * 60,
+                                    startAsEvent: true,
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: Divider(
+                                      height: 1,
+                                      color: theme.colorScheme.outline.withValues(alpha: 0.55),
+                                    ),
+                                  ),
                                 ),
                               );
                             }),
@@ -728,37 +741,46 @@ class _CalendarScreenState extends State<CalendarScreen> {
             height: gridHeight,
             child: Stack(
               children: [
-                // Hour rows
+                // Hour rows (tap any slot to schedule at that exact hour)
                 ...List.generate(_totalHours, (i) {
                   final hour = _startHour + i;
                   return Positioned(
                     top: i * hourHeight,
                     left: 0,
                     right: 0,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: timeColWidth,
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 10),
-                            child: Text(
-                              ArcTimeFormat.hourLabel(hour),
-                              textAlign: TextAlign.right,
-                              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                    height: hourHeight,
+                    child: InkWell(
+                      onTap: () => showQuickAddSheet(
+                        context,
+                        defaultDate: _selectedDay,
+                        defaultStartMinutes: hour * 60,
+                        startAsEvent: true,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: timeColWidth,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 10),
+                              child: Text(
+                                ArcTimeFormat.hourLabel(hour),
+                                textAlign: TextAlign.right,
+                                style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                              ),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 7),
-                            child: Divider(
-                              height: 1,
-                              color: theme.colorScheme.outline.withValues(alpha: 0.65),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 7),
+                              child: Divider(
+                                height: 1,
+                                color: theme.colorScheme.outline.withValues(alpha: 0.65),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   );
                 }),

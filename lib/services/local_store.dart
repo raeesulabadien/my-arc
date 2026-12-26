@@ -4,6 +4,7 @@ import '../models/calendar_event.dart';
 import '../models/focus_session.dart';
 import '../models/habit_models.dart';
 import '../models/journal_models.dart';
+import '../models/note_item.dart';
 import '../models/project_tag.dart';
 import '../models/task_item.dart';
 import 'vault_crypto.dart';
@@ -26,6 +27,10 @@ class LocalStore {
   static const _profileKey = 'my_arc_profile_v1';
   static const _vaultConfigKey = 'my_arc_vault_config_v1';
   static const _journalRecordsKey = 'my_arc_journal_records_v1';
+  static const _notesKey = 'my_arc_notes_v1';
+  static const _nlpMemoryKey = 'my_arc_nlp_memory_v1';
+  static const _onboardingKey = 'my_arc_onboarding_done_v1';
+  static const _notifPrefsKey = 'my_arc_notif_prefs_v1';
 
   late final SharedPreferences _prefs;
 
@@ -197,5 +202,66 @@ class LocalStore {
       _journalRecordsKey,
       jsonEncode(records.map((r) => r.toJson()).toList()),
     );
+  }
+
+  List<NoteItem> loadNotes() {
+    final raw = _prefs.getString(_notesKey);
+    if (raw == null || raw.isEmpty) return [];
+    final list = jsonDecode(raw) as List<dynamic>;
+    return list.map((e) => NoteItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> saveNotes(List<NoteItem> notes) async {
+    await _prefs.setString(
+      _notesKey,
+      jsonEncode(notes.map((n) => n.toJson()).toList()),
+    );
+  }
+
+  Map<String, String> loadNlpMemory() {
+    final raw = _prefs.getString(_nlpMemoryKey);
+    if (raw == null || raw.isEmpty) return {};
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    return decoded.map((k, v) => MapEntry(k, v.toString()));
+  }
+
+  Future<void> saveNlpMemory(Map<String, String> memory) async {
+    await _prefs.setString(_nlpMemoryKey, jsonEncode(memory));
+  }
+
+  /// True if the user already completed onboarding OR already has pre-existing profile/tasks data.
+  bool loadOnboardingCompleted() {
+    final explicit = _prefs.getBool(_onboardingKey);
+    if (explicit != null) return explicit;
+    return _prefs.containsKey(_profileKey) || _prefs.containsKey(_tasksKey);
+  }
+
+  Future<void> saveOnboardingCompleted(bool done) async {
+    await _prefs.setBool(_onboardingKey, done);
+  }
+
+  Map<String, bool> loadNotificationPrefs() {
+    final raw = _prefs.getString(_notifPrefsKey);
+    if (raw == null || raw.isEmpty) {
+      return const {
+        'tasks': true,
+        'events': true,
+        'prayers': true,
+        'digest': true,
+        'focus': true,
+      };
+    }
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    return {
+      'tasks': decoded['tasks'] as bool? ?? true,
+      'events': decoded['events'] as bool? ?? true,
+      'prayers': decoded['prayers'] as bool? ?? true,
+      'digest': decoded['digest'] as bool? ?? true,
+      'focus': decoded['focus'] as bool? ?? true,
+    };
+  }
+
+  Future<void> saveNotificationPrefs(Map<String, bool> prefs) async {
+    await _prefs.setString(_notifPrefsKey, jsonEncode(prefs));
   }
 }

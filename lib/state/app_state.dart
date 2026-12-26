@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../models/attachment_item.dart';
@@ -8,6 +10,7 @@ import '../models/calendar_event.dart';
 import '../models/focus_session.dart';
 import '../models/habit_models.dart';
 import '../models/journal_models.dart';
+import '../models/note_item.dart';
 import '../models/project_tag.dart';
 import '../models/task_item.dart';
 import '../services/google_auth_service.dart';
@@ -32,6 +35,32 @@ class TaskToggleResult {
   });
 }
 
+enum GlobalSearchKind { task, note, event, habit }
+
+class GlobalSearchHit {
+  final GlobalSearchKind kind;
+  final String id;
+  final String title;
+  final String subtitle;
+  final Color accent;
+  final TaskItem? task;
+  final NoteItem? note;
+  final CalendarEvent? event;
+  final HabitItem? habit;
+
+  const GlobalSearchHit({
+    required this.kind,
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    this.task,
+    this.note,
+    this.event,
+    this.habit,
+  });
+}
+
 class AppState extends ChangeNotifier {
   final LocalStore _store;
   final _uuid = const Uuid();
@@ -42,9 +71,22 @@ class AppState extends ChangeNotifier {
   List<ProjectTag> _projects = [];
   List<HabitItem> _habits = [];
   List<HabitLog> _habitLogs = [];
+  List<NoteItem> _notes = [];
+  Map<String, String> _nlpMemory = {};
   Map<String, String> _prayerTimes = {};
   Map<String, Map<String, String>> _prayerLogs = {};
   Map<String, String> _prayerUpdatedAt = {};
+  Map<String, bool> _notificationPrefs = const {
+    'tasks': true,
+    'events': true,
+    'prayers': true,
+    'digest': true,
+    'focus': true,
+  };
+  bool _onboardingCompleted = true;
+  bool _showOnboardingFlow = false;
+  bool _onboardingTourOnly = false;
+  String? _pendingQuickAction;
 
   // Phase 3: Encrypted Journal Vault (plaintext ONLY in RAM while unlocked)
   VaultConfig? _vaultConfig;
@@ -84,19 +126,31 @@ class AppState extends ChangeNotifier {
   String _activeFocusTitle = '5-Minute Momentum Start';
   FocusSession? _recentlyCompletedSession;
 
-  // 0: Today, 1: Habits, 2: Calendar, 3: Focus, 4: Journal, 5: Settings
+  // 0: Tasks (Unified Tasks + Habits), 1: Notes, 2: Calendar, 3: Focus, 4: Journal, 5: Settings
   int _selectedTab = 0;
 
   AppState(this._store);
 
-  Future<void> init() async {
+  static bool get _isFlutterTestEnv {
+    if (kIsWeb) return false;
+    try {
+      return Platform.environment.containsKey('FLUTTER_TEST');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> init({bool? forceShowOnboarding}) async {
     await _store.init();
+    final alreadyOnboarded = _store.loadOnboardingCompleted();
     _tasks = _store.loadTasks();
     _events = _store.loadEvents();
     _focusSessions = _store.loadFocusSessions();
     _projects = _store.loadProjects();
     _habits = _store.loadHabits();
     _habitLogs = _store.loadHabitLogs();
+    _notes = _store.loadNotes();
+    _nlpMemory = _store.loadNlpMemory();
     _prayerTimes = _store.loadPrayerTimes();
     _prayerLogs = _store.loadPrayerLogs();
     _prayerUpdatedAt = _store.loadPrayerUpdatedAt();
@@ -111,6 +165,7 @@ class AppState extends ChangeNotifier {
     _soundEnabled = _store.loadSoundEnabled();
     _batterySavingMode = _store.loadBatterySaving();
     _notificationsEnabled = _store.loadNotificationsEnabled();
+    _notificationPrefs = _store.loadNotificationPrefs();
     SoundService.enabled = _soundEnabled;
 
     final profile = _store.loadProfile();
@@ -120,9 +175,19 @@ class AppState extends ChangeNotifier {
 
     _googleConnected = await _googleAuth.hasSession();
 
+    _onboardingCompleted = alreadyOnboarded;
+    if (forceShowOnboarding != null) {
+      _showOnboardingFlow = forceShowOnboarding;
+    } else if (!alreadyOnboarded && !_isFlutterTestEnv) {
+      _showOnboardingFlow = true;
+    }
+
     if (_tasks.isEmpty) _seedStarterTasks();
     if (_events.isEmpty) _seedStarterEvents();
     if (_habits.isEmpty) _seedStarterHabits();
+    if (_notes.isEmpty) _seedStarterNotes();
+    _pushWidgetSnapshot();
+    _rescheduleNotifications();
     notifyListeners();
   }
 
@@ -243,6 +308,28 @@ class AppState extends ChangeNotifier {
     _store.saveHabits(_habits);
   }
 
+  void _seedStarterNotes() {
+    final utc = DateTime.now().toUtc();
+    _notes = [
+      NoteItem(
+        id: _uuid.v4(),
+        title: 'Ideas & Readwise Captures',
+        body: '## Quick Catcher\n'
+            '> "We are what we repeatedly do. Excellence, then, is not an act, but a habit."\n\n'
+            '- [x] Capture quotes, articles & fleeting ideas\n'
+            '- [ ] Pin key study references & PDFs\n'
+            '- [ ] Convert action items straight into Tasks',
+        tags: const ['idea', 'readwise'],
+        colorKey: 'sky',
+        project: 'personal',
+        isPinned: true,
+        createdAt: utc,
+        updatedAt: utc,
+      ),
+    ];
+    _store.saveNotes(_notes);
+  }
+
   static String dateKey(DateTime day) =>
       '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
 
@@ -271,6 +358,37 @@ class AppState extends ChangeNotifier {
   bool get googleConnected => _googleConnected;
   bool get googleSignInAvailable => GoogleOAuthConfig.isConfigured;
   bool get miniWidgetMode => _miniWidgetMode;
+  bool get showOnboardingFlow => _showOnboardingFlow;
+  bool get onboardingTourOnly => _onboardingTourOnly;
+  bool get onboardingCompleted => _onboardingCompleted;
+  Map<String, bool> get notificationPrefs => Map.unmodifiable(_notificationPrefs);
+  Map<String, String> get nlpMemory => Map.unmodifiable(_nlpMemory);
+  String? get pendingQuickAction => _pendingQuickAction;
+
+  void triggerQuickAction(String action) {
+    _pendingQuickAction = action;
+    notifyListeners();
+  }
+
+  String? consumePendingQuickAction() {
+    final a = _pendingQuickAction;
+    _pendingQuickAction = null;
+    return a;
+  }
+
+  void startOnboarding({bool tourOnly = false}) {
+    _onboardingTourOnly = tourOnly;
+    _showOnboardingFlow = true;
+    notifyListeners();
+  }
+
+  Future<void> completeOnboarding() async {
+    _onboardingCompleted = true;
+    _showOnboardingFlow = false;
+    _onboardingTourOnly = false;
+    await _store.saveOnboardingCompleted(true);
+    notifyListeners();
+  }
 
   void toggleMiniWidgetMode() {
     _miniWidgetMode = !_miniWidgetMode;
@@ -284,7 +402,7 @@ class AppState extends ChangeNotifier {
       ...todayTasks,
     ];
     final top = orderedActive.isNotEmpty ? orderedActive.first.title : '';
-    final topTitles = orderedActive.take(3).map((t) {
+    final topTitles = orderedActive.take(4).map((t) {
       final time = t.formattedTime;
       return time != null ? '${t.title} · $time' : t.title;
     }).toList();
@@ -292,6 +410,20 @@ class AppState extends ChangeNotifier {
     final nextEv = events.isNotEmpty
         ? '${events.first.title} (${events.first.formattedTimeRange})'
         : '';
+    final habitsDoneToday =
+        activeHabits.where((h) => habitTotalForDay(h.id, today) >= h.dailyGoal).length;
+    final habitsSum = activeHabits.isEmpty
+        ? 'No habits set'
+        : '$habitsDoneToday/${activeHabits.length} daily habits hit';
+    final focusStr = isFocusRunning
+        ? '${focusRemaining.inMinutes}m left • $_activeFocusTitle'
+        : '${todayFocusMinutes}m focused today';
+    final activeN = activeNotes;
+    final pinned = activeN.where((n) => n.isPinned).firstOrNull ?? activeN.firstOrNull;
+    final cleanSnippet = (pinned?.body ?? '')
+        .replaceAll(RegExp(r'[#*>`_\-\[\]]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
 
     WidgetSyncService.updateHomeWidgets(
       arcPercent: (todayArcProgress * 100).round().clamp(0, 100),
@@ -299,18 +431,32 @@ class AppState extends ChangeNotifier {
       tasksDone: completedToday.length,
       tasksRemaining: unfinishedTodayOrEarlier.length,
       focusMinutes: todayFocusMinutes,
+      focusStatus: focusStr,
       topHighlight: top,
       topTasks: topTitles,
+      habitsSummary: habitsSum,
       nextEvent: nextEv,
+      pinnedNoteTitle: pinned != null
+          ? (pinned.title.isNotEmpty ? pinned.title : 'Quick Note')
+          : 'Thought Catcher',
+      pinnedNoteSnippet:
+          cleanSnippet.isNotEmpty ? cleanSnippet : 'Tap + Note to capture an idea or clip',
+      notesCount: activeN.length,
     );
   }
 
   void _rescheduleNotifications() {
+    final today = _todayDate;
+    final todayPrayers = <String, PrayerStatus>{
+      for (final name in _prayerTimes.keys) name: prayerStatusFor(today, name),
+    };
     NotificationService.syncSchedule(
       enabled: _notificationsEnabled,
+      categoryPrefs: _notificationPrefs,
       tasks: _tasks,
       events: _events,
       prayerTimes: _prayerTimes,
+      todayPrayerStatuses: todayPrayers,
     );
   }
 
@@ -340,6 +486,14 @@ class AppState extends ChangeNotifier {
     _rescheduleNotifications();
     notifyListeners();
     syncInBackgroundIfReady();
+  }
+
+  /// Automatically locks the private Encrypted Journal Vault and wipes plaintext from RAM
+  /// whenever the app is minimized, hidden, or closed!
+  void onAppBackgrounded() {
+    if (_unlockedVaultKey != null || _unlockedJournalEntries.isNotEmpty) {
+      lockJournalVault();
+    }
   }
   int get selectedTab => _selectedTab;
   String? get selectedProjectFilter => _selectedProjectFilter;
@@ -416,6 +570,7 @@ class AppState extends ChangeNotifier {
     }).toList();
 
     list.sort((a, b) {
+      if (a.priority != b.priority) return a.priority.compareTo(b.priority);
       final aTime = a.dueTimeMinutes ?? 9999;
       final bTime = b.dueTimeMinutes ?? 9999;
       return aTime.compareTo(bTime);
@@ -553,6 +708,8 @@ class AppState extends ChangeNotifier {
         'prayerUpdatedAt': _prayerUpdatedAt,
         'projects': _projects.map((p) => p.toJson()).toList(),
         'focusSessions': _focusSessions.map((s) => s.toJson()).toList(),
+        'notes': _notes.map((n) => n.toJson()).toList(),
+        'nlpMemory': _nlpMemory,
         'vaultConfig': _vaultConfig?.toJson(),
         'encryptedJournal': _journalRecords.map((r) => r.toJson()).toList(),
       };
@@ -735,6 +892,15 @@ class AppState extends ChangeNotifier {
     _projects = (merged['projects'] as List<dynamic>? ?? const [])
         .map((e) => ProjectTag.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
+    if (merged['notes'] is List) {
+      _notes = (merged['notes'] as List<dynamic>)
+          .map((e) => NoteItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    if (merged['nlpMemory'] is Map) {
+      _nlpMemory = (merged['nlpMemory'] as Map)
+          .map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
     if (merged['prayerTimes'] is Map) {
       _prayerTimes = (merged['prayerTimes'] as Map)
           .map((k, v) => MapEntry(k.toString(), v.toString()));
@@ -770,6 +936,8 @@ class AppState extends ChangeNotifier {
     await _store.savePrayerTimes(_prayerTimes);
     await _store.savePrayerLogs(_prayerLogs);
     await _store.savePrayerUpdatedAt(_prayerUpdatedAt);
+    await _store.saveNotes(_notes);
+    await _store.saveNlpMemory(_nlpMemory);
     await _store.saveJournalRecords(_journalRecords);
     _pushWidgetSnapshot();
     _rescheduleNotifications();
@@ -831,6 +999,13 @@ class AppState extends ChangeNotifier {
     }
     _notificationsEnabled = value;
     await _store.saveNotificationsEnabled(value);
+    _rescheduleNotifications();
+    notifyListeners();
+  }
+
+  Future<void> setNotificationCategory(String category, bool enabled) async {
+    _notificationPrefs = {..._notificationPrefs, category: enabled};
+    await _store.saveNotificationPrefs(_notificationPrefs);
     _rescheduleNotifications();
     notifyListeners();
   }
@@ -983,6 +1158,7 @@ class AppState extends ChangeNotifier {
     );
     await _store.saveHabitLogs(_habitLogs);
     SoundService.playComplete();
+    _pushWidgetSnapshot();
     _scheduleAutoSync();
     notifyListeners();
   }
@@ -1008,6 +1184,8 @@ class AppState extends ChangeNotifier {
     );
     await _store.saveHabits(_habits);
     SoundService.playCreate();
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
@@ -1016,14 +1194,55 @@ class AppState extends ChangeNotifier {
     if (idx == -1) return;
     _habits[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
     await _store.saveHabits(_habits);
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
     notifyListeners();
   }
 
   // --- Task Mutations ---
 
+  /// Parses natural language task input using the user's active project context & learned keyword memory.
+  ParsedTaskInput parseTaskInput(
+    String rawInput, {
+    DateTime? referenceNow,
+    String? defaultProject,
+  }) {
+    final validIds = _projects.map((p) => p.id.toLowerCase()).toSet();
+    return NlpTaskParser.parse(
+      rawInput,
+      referenceNow: referenceNow,
+      defaultProject: defaultProject ?? _selectedProjectFilter,
+      learnedMemory: _nlpMemory,
+      validProjectIds: validIds,
+    );
+  }
+
+  Future<void> _recordNlpLearning(String title, String project) async {
+    final validIds = _projects.map((p) => p.id.toLowerCase()).toSet();
+    final updated = NlpTaskParser.learnFromTask(
+      cleanTitle: title,
+      project: project,
+      currentMemory: _nlpMemory,
+      validProjectIds: validIds,
+    );
+    if (updated.length != _nlpMemory.length || updated != _nlpMemory) {
+      _nlpMemory = updated;
+      await _store.saveNlpMemory(_nlpMemory);
+    }
+  }
+
+  Future<void> clearNlpMemory() async {
+    _nlpMemory = {};
+    await _store.saveNlpMemory(_nlpMemory);
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
   Future<TaskItem> addTaskFromParsed(
     ParsedTaskInput parsed, {
     List<AttachmentItem> extraAttachments = const [],
+    List<JournalVoiceNote> voiceNotes = const [],
+    List<SubTaskItem> subtasks = const [],
   }) async {
     final nowUtc = DateTime.now().toUtc();
     final task = TaskItem(
@@ -1033,13 +1252,17 @@ class AppState extends ChangeNotifier {
       dueTimeMinutes: parsed.dueTimeMinutes,
       recurrence: parsed.recurrence,
       project: parsed.project,
+      priority: parsed.priority,
+      subtasks: subtasks,
       attachments: [...parsed.extractedLinks, ...extraAttachments],
+      voiceNotes: voiceNotes,
       isHighlight: parsed.isHighlight,
       createdAt: nowUtc,
       updatedAt: nowUtc,
     );
     _tasks.insert(0, task);
     await _store.saveTasks(_tasks);
+    await _recordNlpLearning(task.title, task.project);
     SoundService.playCreate();
     _pushWidgetSnapshot();
     _rescheduleNotifications();
@@ -1053,8 +1276,23 @@ class AppState extends ChangeNotifier {
     if (idx == -1) return;
     _tasks[idx] = updated.copyWith(updatedAt: DateTime.now().toUtc());
     await _store.saveTasks(_tasks);
+    await _recordNlpLearning(updated.title, updated.project);
     _pushWidgetSnapshot();
     _rescheduleNotifications();
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  Future<void> toggleSubtask(String taskId, String subtaskId) async {
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx == -1) return;
+    final task = _tasks[idx];
+    final nextSubs = task.subtasks
+        .map((s) => s.id == subtaskId ? s.copyWith(isDone: !s.isDone) : s)
+        .toList();
+    _tasks[idx] = task.copyWith(subtasks: nextSubs, updatedAt: DateTime.now().toUtc());
+    await _store.saveTasks(_tasks);
+    SoundService.playComplete();
     _scheduleAutoSync();
     notifyListeners();
   }
@@ -1095,7 +1333,12 @@ class AppState extends ChangeNotifier {
             dueTimeMinutes: current.dueTimeMinutes,
             recurrence: current.recurrence,
             project: current.project,
+            priority: current.priority,
+            subtasks: current.subtasks
+                .map((s) => s.copyWith(isDone: false))
+                .toList(),
             attachments: current.attachments,
+            voiceNotes: current.voiceNotes,
             isHighlight: current.isHighlight,
             createdAt: nowUtc,
             updatedAt: nowUtc,
@@ -1584,5 +1827,297 @@ class AppState extends ChangeNotifier {
     _autoSyncTimer?.cancel();
     focusTick.dispose();
     super.dispose();
+  }
+
+  // --- Notes & Web Catcher (Google Keep + Readwise) ---
+
+  List<NoteItem> get activeNotes {
+    final list = _notes
+        .where((n) => !n.isDeleted && !n.isArchived && _matchesProjectOrAll(n.project))
+        .toList();
+    list.sort((a, b) {
+      if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  List<NoteItem> get allActiveNotesUnfiltered {
+    final list = _notes.where((n) => !n.isDeleted && !n.isArchived).toList();
+    list.sort((a, b) {
+      if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  List<NoteItem> get archivedNotes {
+    final list = _notes.where((n) => !n.isDeleted && n.isArchived).toList();
+    list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list;
+  }
+
+  List<String> get allNoteTags {
+    final set = <String>{};
+    for (final n in _notes.where((n) => !n.isDeleted)) {
+      for (final t in n.tags) {
+        final clean = t.trim().toLowerCase();
+        if (clean.isNotEmpty) set.add(clean);
+      }
+    }
+    final sorted = set.toList()..sort();
+    return sorted;
+  }
+
+  bool _matchesProjectOrAll(String project) => _matchesProject(project);
+
+  Future<NoteItem> saveNote({
+    String? existingId,
+    required String title,
+    required String body,
+    String sourceUrl = '',
+    String sourceTitle = '',
+    List<String> tags = const [],
+    String colorKey = 'default',
+    String? project,
+    bool? isPinned,
+    bool? isArchived,
+    List<AttachmentItem> attachments = const [],
+    List<JournalVoiceNote> voiceNotes = const [],
+  }) async {
+    final nowUtc = DateTime.now().toUtc();
+    final idx = existingId != null ? _notes.indexWhere((n) => n.id == existingId) : -1;
+    final cleanTags = tags
+        .map((t) => t.trim().replaceFirst('#', '').toLowerCase())
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .toList();
+
+    final NoteItem saved;
+    if (idx != -1) {
+      final old = _notes[idx];
+      saved = old.copyWith(
+        title: title.trim(),
+        body: body,
+        sourceUrl: sourceUrl.trim(),
+        sourceTitle: sourceTitle.trim(),
+        tags: cleanTags,
+        colorKey: colorKey,
+        project: project ?? old.project,
+        isPinned: isPinned ?? old.isPinned,
+        isArchived: isArchived ?? old.isArchived,
+        attachments: attachments,
+        voiceNotes: voiceNotes,
+        updatedAt: nowUtc,
+      );
+      _notes[idx] = saved;
+    } else {
+      saved = NoteItem(
+        id: _uuid.v4(),
+        title: title.trim(),
+        body: body,
+        sourceUrl: sourceUrl.trim(),
+        sourceTitle: sourceTitle.trim(),
+        tags: cleanTags,
+        colorKey: colorKey,
+        project: project ?? _selectedProjectFilter ?? 'personal',
+        isPinned: isPinned ?? false,
+        isArchived: isArchived ?? false,
+        attachments: attachments,
+        voiceNotes: voiceNotes,
+        createdAt: nowUtc,
+        updatedAt: nowUtc,
+      );
+      _notes.insert(0, saved);
+    }
+
+    await _store.saveNotes(_notes);
+    SoundService.playCreate();
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+    return saved;
+  }
+
+  Future<void> toggleNotePin(String id) async {
+    final idx = _notes.indexWhere((n) => n.id == id);
+    if (idx == -1) return;
+    _notes[idx] = _notes[idx].copyWith(isPinned: !_notes[idx].isPinned);
+    await _store.saveNotes(_notes);
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  Future<void> toggleNoteArchive(String id) async {
+    final idx = _notes.indexWhere((n) => n.id == id);
+    if (idx == -1) return;
+    _notes[idx] = _notes[idx].copyWith(
+      isArchived: !_notes[idx].isArchived,
+      isPinned: false,
+    );
+    await _store.saveNotes(_notes);
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  Future<void> toggleNoteChecklistLine(String id, int lineIndex) async {
+    final idx = _notes.indexWhere((n) => n.id == id);
+    if (idx == -1) return;
+    _notes[idx] = _notes[idx].toggleChecklistAtLine(lineIndex);
+    await _store.saveNotes(_notes);
+    SoundService.playComplete();
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  Future<void> deleteNote(String id) async {
+    final idx = _notes.indexWhere((n) => n.id == id);
+    if (idx == -1) return;
+    _notes[idx] = _notes[idx].copyWith(deletedAt: DateTime.now().toUtc());
+    await _store.saveNotes(_notes);
+    SoundService.playClear();
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  /// Converts a Note (or Web Clip) straight into an actionable Task!
+  Future<TaskItem> convertNoteToTask(NoteItem note) async {
+    final title = note.title.trim().isNotEmpty
+        ? note.title.trim()
+        : note.body.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => 'Note Task');
+    final cleanTitle = title.replaceAll(RegExp(r'^[#*>\-\[\]xX\s]+'), '').trim();
+    final extraLinks = <AttachmentItem>[
+      ...note.attachments,
+      if (note.sourceUrl.isNotEmpty)
+        AttachmentItem(
+          id: _uuid.v4(),
+          label: note.sourceTitle.isNotEmpty
+              ? note.sourceTitle
+              : (note.sourceDomain.isNotEmpty ? note.sourceDomain : 'Source Clip'),
+          uri: note.sourceUrl,
+          type: AttachmentType.link,
+        ),
+    ];
+    final nowUtc = DateTime.now().toUtc();
+    final task = TaskItem(
+      id: _uuid.v4(),
+      title: cleanTitle.isEmpty ? 'Action from Note' : cleanTitle,
+      notes: note.body,
+      dueDate: _todayDate,
+      project: note.project,
+      attachments: extraLinks,
+      voiceNotes: note.voiceNotes,
+      createdAt: nowUtc,
+      updatedAt: nowUtc,
+    );
+    _tasks.insert(0, task);
+    await _store.saveTasks(_tasks);
+    SoundService.playComplete();
+    _pushWidgetSnapshot();
+    _rescheduleNotifications();
+    _scheduleAutoSync();
+    notifyListeners();
+    return task;
+  }
+
+  // --- Full-App Global Search (STRICTLY EXCLUDES ENCRYPTED JOURNAL!) ---
+
+  /// Searches Tasks, Notes & Web Clips, Calendar Events, and Habits.
+  /// By strict security design, private Encrypted Journal records are NEVER searched or returned here.
+  List<GlobalSearchHit> searchEverywhere(String rawQuery) {
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    final hits = <GlobalSearchHit>[];
+
+    // 1. Tasks
+    for (final t in activeTasks) {
+      final matches = t.title.toLowerCase().contains(q) ||
+          t.notes.toLowerCase().contains(q) ||
+          t.project.toLowerCase().contains(q) ||
+          t.subtasks.any((s) => s.title.toLowerCase().contains(q)) ||
+          t.attachments.any((a) => a.label.toLowerCase().contains(q));
+      if (matches) {
+        hits.add(
+          GlobalSearchHit(
+            kind: GlobalSearchKind.task,
+            id: t.id,
+            title: t.title,
+            subtitle:
+                '${t.isCompleted ? 'Completed' : 'Task'} • #${projectLabel(t.project)}${t.formattedTime != null ? ' • ${t.formattedTime}' : ''}',
+            accent: projectColor(t.project),
+            task: t,
+          ),
+        );
+      }
+    }
+
+    // 2. Notes & Web Clips
+    for (final n in _notes.where((n) => !n.isDeleted)) {
+      if (n.matchesQuery(q)) {
+        final snippet = n.body
+            .replaceAll(RegExp(r'[#*>`_\-\[\]]'), '')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        hits.add(
+          GlobalSearchHit(
+            kind: GlobalSearchKind.note,
+            id: n.id,
+            title: n.title.isNotEmpty
+                ? n.title
+                : (snippet.isNotEmpty ? snippet : 'Note'),
+            subtitle: n.isWebClip
+                ? 'Clip • ${n.sourceDomain}'
+                : (n.tags.isNotEmpty
+                    ? 'Note • ${n.tags.map((t) => '#$t').join(' ')}'
+                    : 'Note'),
+            accent: NoteItem.accentForKey(n.colorKey),
+            note: n,
+          ),
+        );
+      }
+    }
+
+    // 3. Calendar Events
+    for (final ev in activeEvents) {
+      final matches = ev.title.toLowerCase().contains(q) ||
+          ev.location.toLowerCase().contains(q) ||
+          ev.notes.toLowerCase().contains(q) ||
+          ev.project.toLowerCase().contains(q);
+      if (matches) {
+        hits.add(
+          GlobalSearchHit(
+            kind: GlobalSearchKind.event,
+            id: ev.id,
+            title: ev.title,
+            subtitle:
+                'Event • ${ev.formattedTimeRange}${ev.location.isNotEmpty ? ' • ${ev.location}' : ''}',
+            accent: ArcColors.brandSky,
+            event: ev,
+          ),
+        );
+      }
+    }
+
+    // 4. Habits
+    for (final h in activeHabits) {
+      if (h.name.toLowerCase().contains(q) || h.subtitle.toLowerCase().contains(q)) {
+        hits.add(
+          GlobalSearchHit(
+            kind: GlobalSearchKind.habit,
+            id: h.id,
+            title: h.name,
+            subtitle: 'Habit • Goal ${h.dailyGoal} ${h.unit}',
+            accent: Color(h.colorValue),
+            habit: h,
+          ),
+        );
+      }
+    }
+
+    return hits;
   }
 }

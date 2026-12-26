@@ -11,7 +11,7 @@ class DriveUnauthorizedException implements Exception {
 /// so neither device ever overwrites the other's work.
 class SyncEngine {
   static const String syncFileName = 'my_arc_sync_v2.json';
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static String? _cachedFileId;
 
@@ -118,6 +118,14 @@ class SyncEngine {
       if (id != null) mergedProjects[id] = p;
     }
 
+    // Merge learned NLP keyword -> project preferences (local edits override remote ties)
+    final mergedNlp = <String, String>{
+      ...(remote['nlpMemory'] as Map? ?? const {})
+          .map((k, v) => MapEntry(k.toString(), v.toString())),
+      ...(local['nlpMemory'] as Map? ?? const {})
+          .map((k, v) => MapEntry(k.toString(), v.toString())),
+    };
+
     return {
       'app': 'My Arc',
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
@@ -126,6 +134,7 @@ class SyncEngine {
       'habits': mergeById(listOf(local, 'habits'), listOf(remote, 'habits')),
       'habitLogs': mergeById(listOf(local, 'habitLogs'), listOf(remote, 'habitLogs')),
       'focusSessions': mergeById(listOf(local, 'focusSessions'), listOf(remote, 'focusSessions')),
+      'notes': mergeById(listOf(local, 'notes'), listOf(remote, 'notes')),
       'encryptedJournal': mergeById(
         listOf(local, 'encryptedJournal'),
         listOf(remote, 'encryptedJournal'),
@@ -134,6 +143,7 @@ class SyncEngine {
       'prayerTimes': local['prayerTimes'] ?? remote['prayerTimes'],
       'prayerLogs': mergedPrayers,
       'prayerUpdatedAt': mergedPrayerTs,
+      'nlpMemory': mergedNlp,
       'vaultConfig': local['vaultConfig'] ?? remote['vaultConfig'],
     };
   }

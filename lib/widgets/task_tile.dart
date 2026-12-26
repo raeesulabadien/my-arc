@@ -9,8 +9,8 @@ import 'arc_toast.dart';
 import 'attachment_chips.dart';
 import 'item_detail_sheet.dart';
 
-/// Clean, tactile Things 3 × Linear task row with generous mobile touch targets,
-/// animated checkbox feedback, and smart Undo toast (including recurring task next-day scheduling).
+/// Clean, tactile Todoist × Things 3 task row with priority-tinted checkbox,
+/// inline subtask counter, voice/doc badges, and 1-tap Undo toast.
 class TaskTile extends StatelessWidget {
   final TaskItem task;
   final bool emphasizeHighlight;
@@ -30,6 +30,15 @@ class TaskTile extends StatelessWidget {
       return 'tomorrow';
     }
     return DateFormat('EEE, MMM d').format(nextDue);
+  }
+
+  Color _priorityColor(int prio, Color fallback) {
+    return switch (prio) {
+      1 => ArcColors.coral,
+      2 => ArcColors.amber,
+      3 => ArcColors.brandSky,
+      _ => fallback,
+    };
   }
 
   Future<void> _handleToggle(BuildContext context, AppState state) async {
@@ -59,6 +68,7 @@ class TaskTile extends StatelessWidget {
     final state = context.watch<AppState>();
     final projColor = state.projectColor(task.project);
     final projLabel = state.projectLabel(task.project);
+    final checkColor = _priorityColor(task.priority, projColor);
 
     return Dismissible(
       key: ValueKey(task.id),
@@ -84,7 +94,7 @@ class TaskTile extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Generous tactile checkbox target
+                    // Priority-tinted tactile checkbox
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _handleToggle(context, state),
@@ -96,13 +106,17 @@ class TaskTile extends StatelessWidget {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: task.isCompleted ? projColor : Colors.transparent,
+                            color: task.isCompleted
+                                ? checkColor
+                                : (task.priority <= 2
+                                    ? checkColor.withValues(alpha: 0.11)
+                                    : Colors.transparent),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: task.isCompleted
-                                  ? projColor
-                                  : projColor.withValues(alpha: 0.72),
-                              width: 1.9,
+                                  ? checkColor
+                                  : checkColor.withValues(alpha: 0.8),
+                              width: task.priority <= 2 ? 2.1 : 1.85,
                             ),
                           ),
                           child: AnimatedScale(
@@ -139,6 +153,15 @@ class TaskTile extends StatelessWidget {
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
+                              if (task.priority < 4)
+                                Text(
+                                  'P${task.priority}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: checkColor,
+                                  ),
+                                ),
                               if (task.formattedTime != null)
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -147,6 +170,33 @@ class TaskTile extends StatelessWidget {
                                         size: 13, color: theme.textTheme.bodySmall?.color),
                                     const SizedBox(width: 4),
                                     Text(task.formattedTime!, style: theme.textTheme.bodySmall),
+                                  ],
+                                ),
+                              if (task.subtasks.isNotEmpty)
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.checklist_rounded,
+                                        size: 13.5, color: theme.textTheme.bodySmall?.color),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '${task.completedSubtasksCount}/${task.subtasks.length}',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              if (task.voiceNotes.isNotEmpty)
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.mic_none_rounded,
+                                        size: 13.5, color: ArcColors.violet),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      '${task.voiceNotes.length}',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(color: ArcColors.violet),
+                                    ),
                                   ],
                                 ),
                               if (task.recurrence != TaskRecurrence.none)

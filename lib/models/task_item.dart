@@ -1,10 +1,43 @@
 import 'attachment_item.dart';
+import 'journal_models.dart';
 
-/// Recurrence options for tasks and calendar events.
+/// Recurrence options for tasks, routines, and calendar events.
 enum TaskRecurrence { none, daily, weekdays, weekly, monthly }
 
-/// Sync-ready local-first task model.
-/// Supports meaningful project tagging, notes, clickable links, and quick-open file attachments (PDF, PSD, etc.).
+/// Lightweight Todoist-style checklist step inside a task.
+class SubTaskItem {
+  final String id;
+  final String title;
+  final bool isDone;
+
+  const SubTaskItem({
+    required this.id,
+    required this.title,
+    this.isDone = false,
+  });
+
+  SubTaskItem copyWith({String? title, bool? isDone}) => SubTaskItem(
+        id: id,
+        title: title ?? this.title,
+        isDone: isDone ?? this.isDone,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'isDone': isDone,
+      };
+
+  factory SubTaskItem.fromJson(Map<String, dynamic> json) => SubTaskItem(
+        id: json['id'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        isDone: json['isDone'] as bool? ?? false,
+      );
+}
+
+/// Sync-ready local-first task model (Todoist / TickTick inspired).
+/// Supports priority levels (P1..P4), subtasks, project workspaces, notes,
+/// voice memos, clickable links, and quick-open file attachments.
 class TaskItem {
   final String id;
   final String title;
@@ -12,8 +45,11 @@ class TaskItem {
   final DateTime? dueDate; // Local calendar date (year, month, day)
   final int? dueTimeMinutes; // Minutes since midnight (0..1439)
   final TaskRecurrence recurrence;
-  final String project; // personal, study, work, home, social, deen
+  final String project; // personal, study, work, home, social, deen, or custom
+  final int priority; // 1 = Urgent (P1), 2 = High (P2), 3 = Medium (P3), 4 = Normal (P4)
+  final List<SubTaskItem> subtasks;
   final List<AttachmentItem> attachments;
+  final List<JournalVoiceNote> voiceNotes;
   final bool isHighlight;
   final bool isCompleted;
   final DateTime? completedAt;
@@ -29,7 +65,10 @@ class TaskItem {
     this.dueTimeMinutes,
     this.recurrence = TaskRecurrence.none,
     this.project = 'personal',
+    this.priority = 4,
+    this.subtasks = const [],
     this.attachments = const [],
+    this.voiceNotes = const [],
     this.isHighlight = false,
     this.isCompleted = false,
     this.completedAt,
@@ -39,6 +78,8 @@ class TaskItem {
   });
 
   bool get isDeleted => deletedAt != null;
+
+  int get completedSubtasksCount => subtasks.where((s) => s.isDone).length;
 
   bool isDueOn(DateTime day) {
     if (dueDate == null) return false;
@@ -124,7 +165,10 @@ class TaskItem {
     bool clearDueTime = false,
     TaskRecurrence? recurrence,
     String? project,
+    int? priority,
+    List<SubTaskItem>? subtasks,
     List<AttachmentItem>? attachments,
+    List<JournalVoiceNote>? voiceNotes,
     bool? isHighlight,
     bool? isCompleted,
     DateTime? completedAt,
@@ -141,7 +185,10 @@ class TaskItem {
       dueTimeMinutes: clearDueTime ? null : (dueTimeMinutes ?? this.dueTimeMinutes),
       recurrence: recurrence ?? this.recurrence,
       project: project ?? this.project,
+      priority: (priority ?? this.priority).clamp(1, 4),
+      subtasks: subtasks ?? this.subtasks,
       attachments: attachments ?? this.attachments,
+      voiceNotes: voiceNotes ?? this.voiceNotes,
       isHighlight: isHighlight ?? this.isHighlight,
       isCompleted: isCompleted ?? this.isCompleted,
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
@@ -162,7 +209,10 @@ class TaskItem {
       'dueTimeMinutes': dueTimeMinutes,
       'recurrence': recurrence.name,
       'project': project,
+      'priority': priority,
+      'subtasks': subtasks.map((s) => s.toJson()).toList(),
       'attachments': attachments.map((a) => a.toJson()).toList(),
+      'voiceNotes': voiceNotes.map((v) => v.toJson()).toList(),
       'isHighlight': isHighlight,
       'isCompleted': isCompleted,
       'completedAt': completedAt?.toUtc().toIso8601String(),
@@ -190,6 +240,8 @@ class TaskItem {
       orElse: () => TaskRecurrence.none,
     );
     final rawAtt = json['attachments'] as List<dynamic>? ?? const [];
+    final rawSub = json['subtasks'] as List<dynamic>? ?? const [];
+    final rawVoice = json['voiceNotes'] as List<dynamic>? ?? const [];
     return TaskItem(
       id: json['id'] as String,
       title: json['title'] as String,
@@ -198,8 +250,15 @@ class TaskItem {
       dueTimeMinutes: json['dueTimeMinutes'] as int?,
       recurrence: rec,
       project: (json['project'] ?? json['category']) as String? ?? 'personal',
+      priority: ((json['priority'] as num?)?.toInt() ?? 4).clamp(1, 4),
+      subtasks: rawSub
+          .map((e) => SubTaskItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
       attachments: rawAtt
-          .map((e) => AttachmentItem.fromJson(e as Map<String, dynamic>))
+          .map((e) => AttachmentItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      voiceNotes: rawVoice
+          .map((e) => JournalVoiceNote.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
       isHighlight: json['isHighlight'] as bool? ?? false,
       isCompleted: json['isCompleted'] as bool? ?? false,

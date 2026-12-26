@@ -6,66 +6,82 @@
     android:background="@drawable/my_arc_widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingLeft="14dp"
-    android:paddingTop="10dp"
+    android:paddingLeft="12dp"
+    android:paddingTop="8dp"
     android:paddingRight="12dp"
-    android:paddingBottom="10dp">
+    android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/widget_quick_pct"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:background="@drawable/my_arc_widget_pill"
-        android:paddingLeft="10dp"
-        android:paddingTop="5dp"
-        android:paddingRight="10dp"
-        android:paddingBottom="5dp"
+        android:paddingLeft="9dp"
+        android:paddingTop="6dp"
+        android:paddingRight="9dp"
+        android:paddingBottom="6dp"
         android:text="0%"
         android:textColor="#10B981"
-        android:textSize="13sp"
+        android:textSize="12.5sp"
         android:textStyle="bold" />
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/widget_btn_task"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginLeft="11dp"
-        android:layout_marginRight="10dp"
+        android:layout_marginLeft="6dp"
         android:layout_weight="1"
-        android:orientation="vertical">
-
-        <TextView
-            android:id="@+id/widget_quick_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="All clear — stay in flow"
-            android:textColor="#F8FAFC"
-            android:textSize="13.5sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/widget_quick_sub"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="My Arc"
-            android:textColor="#94A3B8"
-            android:textSize="11.5sp" />
-    </LinearLayout>
+        android:background="@drawable/my_arc_widget_pill"
+        android:gravity="center"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="+ Task"
+        android:textColor="#38BDF8"
+        android:textSize="12sp"
+        android:textStyle="bold" />
 
     <TextView
-        android:id="@+id/widget_quick_add"
-        android:layout_width="wrap_content"
+        android:id="@+id/widget_btn_note"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginLeft="6dp"
+        android:layout_weight="1"
         android:background="@drawable/my_arc_widget_pill"
-        android:paddingLeft="12dp"
-        android:paddingTop="6dp"
-        android:paddingRight="12dp"
-        android:paddingBottom="6dp"
-        android:text="+ Add"
-        android:textColor="#38BDF8"
-        android:textSize="12.5sp"
+        android:gravity="center"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="+ Note"
+        android:textColor="#10B981"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_btn_focus"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="6dp"
+        android:layout_weight="1"
+        android:background="@drawable/my_arc_widget_pill"
+        android:gravity="center"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="Timer"
+        android:textColor="#F59E0B"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_btn_journal"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="6dp"
+        android:layout_weight="1"
+        android:background="@drawable/my_arc_widget_pill"
+        android:gravity="center"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="Journal"
+        android:textColor="#A78BFA"
+        android:textSize="12sp"
         android:textStyle="bold" />
 </LinearLayout>

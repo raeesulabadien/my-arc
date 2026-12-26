@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/attachment_item.dart';
 import '../models/calendar_event.dart';
+import '../models/journal_models.dart';
 import '../models/task_item.dart';
 import '../services/file_upload_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'attachment_chips.dart';
+import 'voice_notes_bar.dart';
 
 Future<void> showTaskDetailSheet(BuildContext context, TaskItem task) {
   return showModalBottomSheet<void>(
@@ -42,8 +45,16 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
   late final TextEditingController _titleCtrl;
   late final TextEditingController _notesCtrl;
   late final TextEditingController _locationCtrl;
+  final _subtaskCtrl = TextEditingController();
+
   late String _project;
+  late int _priority;
+  DateTime? _dueDate;
+  int? _dueTimeMinutes;
+  late TaskRecurrence _recurrence;
+  late List<SubTaskItem> _subtasks;
   late List<AttachmentItem> _attachments;
+  late List<JournalVoiceNote> _voiceNotes;
 
   bool get _isEvent => widget.event != null;
 
@@ -60,9 +71,17 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
       text: _isEvent ? widget.event!.location : '',
     );
     _project = _isEvent ? widget.event!.project : widget.task!.project;
+    _priority = _isEvent ? 4 : widget.task!.priority;
+    _dueDate = _isEvent ? widget.event!.date : widget.task!.dueDate;
+    _dueTimeMinutes = _isEvent ? widget.event!.startTimeMinutes : widget.task!.dueTimeMinutes;
+    _recurrence = _isEvent ? widget.event!.recurrence : widget.task!.recurrence;
+    _subtasks = _isEvent ? [] : List<SubTaskItem>.from(widget.task!.subtasks);
     _attachments = List<AttachmentItem>.from(
       _isEvent ? widget.event!.attachments : widget.task!.attachments,
     );
+    _voiceNotes = _isEvent
+        ? []
+        : List<JournalVoiceNote>.from(widget.task!.voiceNotes);
   }
 
   @override
@@ -70,62 +89,62 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
     _titleCtrl.dispose();
     _notesCtrl.dispose();
     _locationCtrl.dispose();
+    _subtaskCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _uploadFile() async {
-    final picked = await FileUploadService.pickFile();
+    final picked = await FileUploadService.pickFile(context: context);
     if (picked != null && mounted) {
       setState(() => _attachments.add(picked));
     }
   }
 
   Future<void> _addLinkDialog() async {
-    final labelCtrl = TextEditingController();
-    final uriCtrl = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Link'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: uriCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: 'https://...'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: labelCtrl,
-              decoration: const InputDecoration(hintText: 'Name (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
-        ],
-      ),
-    );
-
-    if (confirmed == true && uriCtrl.text.trim().isNotEmpty) {
-      final raw = uriCtrl.text.trim();
-      final host = (Uri.tryParse(raw)?.host ?? '').replaceFirst('www.', '');
-      setState(() {
-        _attachments.add(
-          AttachmentItem(
-            id: _uuid.v4(),
-            label: labelCtrl.text.trim().isNotEmpty
-                ? labelCtrl.text.trim()
-                : (host.isNotEmpty ? host : 'Link'),
-            uri: raw,
-            type: AttachmentType.link,
-          ),
-        );
-      });
+    final link = await FileUploadService.promptForUrl(context);
+    if (link != null && mounted) {
+      setState(() => _attachments.add(link));
     }
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dueDate ?? now,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 5),
+    );
+    if (picked != null && mounted) {
+      setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final initial = _dueTimeMinutes != null
+        ? TimeOfDay(hour: _dueTimeMinutes! ~/ 60, minute: _dueTimeMinutes! % 60)
+        : const TimeOfDay(hour: 9, minute: 0);
+    final picked = await showTimePicker(context: context, initialTime: initial);
+    if (picked != null && mounted) {
+      setState(() => _dueTimeMinutes = picked.hour * 60 + picked.minute);
+    }
+  }
+
+  void _addSubtask() {
+    final text = _subtaskCtrl.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      _subtasks.add(SubTaskItem(id: _uuid.v4(), title: text));
+      _subtaskCtrl.clear();
+    });
+  }
+
+  String _fmtTime(int mins) {
+    final h24 = (mins ~/ 60) % 24;
+    final m = mins % 60;
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    final h12 = h24 % 12 == 0 ? 12 : h24 % 12;
+    return '$h12:${m.toString().padLeft(2, '0')} $period';
   }
 
   Future<void> _save() async {
@@ -134,9 +153,15 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
     if (title.isEmpty) return;
 
     if (_isEvent) {
+      final start = _dueTimeMinutes ?? widget.event!.startTimeMinutes;
+      final duration = (widget.event!.endTimeMinutes - widget.event!.startTimeMinutes).clamp(15, 720);
       await state.updateEvent(
         widget.event!.copyWith(
           title: title,
+          date: _dueDate ?? widget.event!.date,
+          startTimeMinutes: start,
+          endTimeMinutes: start + duration,
+          recurrence: _recurrence,
           location: _locationCtrl.text.trim(),
           notes: _notesCtrl.text.trim(),
           project: _project,
@@ -148,8 +173,16 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
         widget.task!.copyWith(
           title: title,
           notes: _notesCtrl.text.trim(),
+          dueDate: _dueDate,
+          clearDueDate: _dueDate == null,
+          dueTimeMinutes: _dueTimeMinutes,
+          clearDueTime: _dueTimeMinutes == null,
+          recurrence: _recurrence,
           project: _project,
+          priority: _priority,
+          subtasks: _subtasks,
           attachments: _attachments,
+          voiceNotes: _voiceNotes,
         ),
       );
     }
@@ -177,13 +210,13 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
+          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 680),
           child: Container(
             margin: const EdgeInsets.all(14),
             padding: const EdgeInsets.all(22),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: theme.colorScheme.outline),
             ),
             child: SingleChildScrollView(
@@ -194,7 +227,7 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                   Row(
                     children: [
                       Text(
-                        _isEvent ? 'EVENT' : 'TASK',
+                        _isEvent ? 'CALENDAR EVENT' : 'TASK DETAILS',
                         style: theme.textTheme.labelMedium,
                       ),
                       const Spacer(),
@@ -226,33 +259,173 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                       contentPadding: EdgeInsets.zero,
                     ),
                   ),
-                  if (_isEvent) ...[
-                    const SizedBox(height: 4),
+                  const SizedBox(height: 12),
+
+                  // Date, Time & Recurrence Quick Bar
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ActionChip(
+                        avatar: const Icon(Icons.calendar_today_rounded, size: 15, color: ArcColors.sky),
+                        label: Text(
+                          _dueDate != null
+                              ? DateFormat('EEE, MMM d').format(_dueDate!)
+                              : 'Set Date',
+                        ),
+                        onPressed: _pickDate,
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.schedule_rounded, size: 15, color: ArcColors.amber),
+                        label: Text(
+                          _dueTimeMinutes != null ? _fmtTime(_dueTimeMinutes!) : 'Set Time',
+                        ),
+                        onPressed: _pickTime,
+                      ),
+                      if (!_isEvent && _dueTimeMinutes != null)
+                        ActionChip(
+                          label: const Text('Clear Time'),
+                          onPressed: () => setState(() => _dueTimeMinutes = null),
+                        ),
+                      PopupMenuButton<TaskRecurrence>(
+                        initialValue: _recurrence,
+                        onSelected: (r) => setState(() => _recurrence = r),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: TaskRecurrence.none, child: Text('Does not repeat')),
+                          PopupMenuItem(value: TaskRecurrence.daily, child: Text('Every day')),
+                          PopupMenuItem(value: TaskRecurrence.weekdays, child: Text('Weekdays')),
+                          PopupMenuItem(value: TaskRecurrence.weekly, child: Text('Weekly')),
+                          PopupMenuItem(value: TaskRecurrence.monthly, child: Text('Monthly')),
+                        ],
+                        child: Chip(
+                          avatar: const Icon(Icons.repeat_rounded, size: 15, color: ArcColors.emerald),
+                          label: Text(_recurrence == TaskRecurrence.none ? 'Repeat' : _recurrence.name),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  if (!_isEvent) ...[
+                    const SizedBox(height: 14),
+                    Text('PRIORITY', style: theme.textTheme.labelMedium),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
-                        const Icon(Icons.schedule_rounded, size: 14, color: ArcColors.sky),
-                        const SizedBox(width: 6),
-                        Text(widget.event!.formattedTimeRange, style: theme.textTheme.bodySmall),
+                        for (final p in const [
+                          (1, 'P1 Urgent', ArcColors.coral),
+                          (2, 'P2 High', ArcColors.amber),
+                          (3, 'P3 Medium', ArcColors.sky),
+                          (4, 'P4 Normal', ArcColors.teal),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: InkWell(
+                              onTap: () => setState(() => _priority = p.$1),
+                              borderRadius: BorderRadius.circular(9),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: _priority == p.$1
+                                      ? p.$3.withValues(alpha: 0.16)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: _priority == p.$1 ? p.$3 : theme.colorScheme.outline,
+                                  ),
+                                ),
+                                child: Text(
+                                  p.$2,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: _priority == p.$1
+                                        ? p.$3
+                                        : theme.textTheme.bodySmall?.color,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
+                  ],
+
+                  if (_isEvent) ...[
                     const SizedBox(height: 12),
                     TextField(
                       controller: _locationCtrl,
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.place_outlined, size: 18),
-                        hintText: 'Location / Room',
+                        hintText: 'Location / Room / Meeting URL',
                       ),
                     ),
                   ],
+
                   const SizedBox(height: 12),
                   TextField(
                     controller: _notesCtrl,
                     maxLines: 3,
                     minLines: 2,
-                    decoration: const InputDecoration(hintText: 'Notes...'),
+                    decoration: const InputDecoration(hintText: 'Notes or details...'),
                   ),
+
+                  if (!_isEvent) ...[
+                    const SizedBox(height: 16),
+                    Text('SUBTASKS / STEPS', style: theme.textTheme.labelMedium),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < _subtasks.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: _subtasks[i].isDone,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: (v) => setState(() {
+                                _subtasks[i] = _subtasks[i].copyWith(isDone: v ?? false);
+                              }),
+                            ),
+                            Expanded(
+                              child: Text(
+                                _subtasks[i].title,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  decoration: _subtasks[i].isDone
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => setState(() => _subtasks.removeAt(i)),
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _subtaskCtrl,
+                            onSubmitted: (_) => _addSubtask(),
+                            decoration: const InputDecoration(
+                              hintText: 'Add a checklist step...',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.outlined(
+                          onPressed: _addSubtask,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  ],
+
                   const SizedBox(height: 14),
-                  Text('PROJECT', style: theme.textTheme.labelMedium),
+                  Text('PROJECT WORKSPACE', style: theme.textTheme.labelMedium),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 6,
@@ -261,13 +434,13 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                       final selected = _project == proj.id;
                       return InkWell(
                         onTap: () => setState(() => _project = proj.id),
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(9),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 130),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                           decoration: BoxDecoration(
                             color: selected ? proj.color.withValues(alpha: 0.16) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(9),
                             border: Border.all(
                               color: selected ? proj.color : theme.colorScheme.outline,
                             ),
@@ -275,7 +448,7 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                           child: Text(
                             proj.name,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 12.5,
                               fontWeight: FontWeight.w600,
                               color: selected ? proj.color : theme.textTheme.bodySmall?.color,
                             ),
@@ -284,21 +457,32 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                       );
                     }).toList(),
                   ),
+
+                  if (!_isEvent) ...[
+                    const SizedBox(height: 16),
+                    Text('VOICE MEMOS', style: theme.textTheme.labelMedium),
+                    const SizedBox(height: 8),
+                    VoiceNotesBar(
+                      voiceNotes: _voiceNotes,
+                      onChanged: (list) => setState(() => _voiceNotes = list),
+                    ),
+                  ],
+
                   const SizedBox(height: 16),
                   Row(
                     children: [
-                      Text('ATTACHMENTS', style: theme.textTheme.labelMedium),
+                      Text('LINKS & DOCUMENTS', style: theme.textTheme.labelMedium),
                       const Spacer(),
                       TextButton.icon(
                         onPressed: _addLinkDialog,
                         icon: const Icon(Icons.link_rounded, size: 16),
-                        label: const Text('Link'),
+                        label: const Text('Web URL'),
                         style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                       ),
                       TextButton.icon(
                         onPressed: _uploadFile,
                         icon: const Icon(Icons.upload_file_rounded, size: 16),
-                        label: const Text('Upload File'),
+                        label: const Text('Document'),
                         style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                       ),
                     ],
@@ -317,13 +501,7 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: _save,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: theme.colorScheme.onSurface,
-                        foregroundColor: theme.colorScheme.surface,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-                      ),
-                      child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w600)),
+                      child: const Text('Save Changes'),
                     ),
                   ),
                 ],

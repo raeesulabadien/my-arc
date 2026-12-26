@@ -30,11 +30,14 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="es.antonborri.home_widget.action.LAUNCH" />
+            </intent-filter>
         </activity>
         <receiver
             android:name=".MyArcWidgetProvider"
             android:exported="true"
-            android:label="My Arc • Today Dashboard">
+            android:label="My Arc • Concise Daily">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -43,9 +46,20 @@
                 android:resource="@xml/my_arc_widget_info" />
         </receiver>
         <receiver
+            android:name=".MyArcTasksWidgetProvider"
+            android:exported="true"
+            android:label="My Arc • Tasks &amp; Habits">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/my_arc_widget_tasks_info" />
+        </receiver>
+        <receiver
             android:name=".MyArcMiniWidgetProvider"
             android:exported="true"
-            android:label="My Arc • Daily Ring">
+            android:label="My Arc • Daily Progress">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -54,9 +68,31 @@
                 android:resource="@xml/my_arc_widget_mini_info" />
         </receiver>
         <receiver
+            android:name=".MyArcFocusScheduleWidgetProvider"
+            android:exported="true"
+            android:label="My Arc • Focus &amp; Calendar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/my_arc_widget_focus_schedule_info" />
+        </receiver>
+        <receiver
+            android:name=".MyArcNotesWidgetProvider"
+            android:exported="true"
+            android:label="My Arc • Notes &amp; Catcher">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/my_arc_widget_notes_info" />
+        </receiver>
+        <receiver
             android:name=".MyArcQuickBarWidgetProvider"
             android:exported="true"
-            android:label="My Arc • Quick Strip">
+            android:label="My Arc • Quick Capture">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

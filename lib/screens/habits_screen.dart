@@ -18,6 +18,20 @@ class HabitsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return const ArcPageScroll(
+      children: [
+        HabitsEmbeddedSection(),
+      ],
+    );
+  }
+}
+
+/// Embeddable Habits & Deen tracker used seamlessly inside the unified Tasks & Habits hub.
+class HabitsEmbeddedSection extends StatelessWidget {
+  const HabitsEmbeddedSection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
     final today = DateTime.now();
@@ -25,7 +39,8 @@ class HabitsScreen extends StatelessWidget {
     final prayedCount = state.prayedCountFor(today);
     final habits = state.activeHabits;
 
-    return ArcPageScroll(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Header
         Row(
@@ -42,7 +57,7 @@ class HabitsScreen extends StatelessWidget {
               ),
             ),
             OutlinedButton.icon(
-              onPressed: () => _showAddHabitDialog(context),
+              onPressed: () => showAddHabitDialog(context),
               icon: const Icon(Icons.add_rounded, size: 16),
               label: const Text('New Habit'),
               style: OutlinedButton.styleFrom(
@@ -160,8 +175,9 @@ class HabitsScreen extends StatelessWidget {
       PrayerStatus.none => theme.colorScheme.outline,
     };
   }
+}
 
-  Future<void> _showAddHabitDialog(BuildContext context) async {
+Future<void> showAddHabitDialog(BuildContext context) async {
     final nameCtrl = TextEditingController();
     final unitCtrl = TextEditingController(text: 'min');
     final goalCtrl = TextEditingController(text: '20');
@@ -236,7 +252,6 @@ class HabitsScreen extends StatelessWidget {
             colorValue: selectedColor,
           );
     }
-  }
 }
 
 class _HabitCard extends StatelessWidget {

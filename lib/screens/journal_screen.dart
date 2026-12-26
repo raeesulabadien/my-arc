@@ -1,27 +1,23 @@
-import 'dart:async';
 import 'dart:convert';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 import '../models/focus_session.dart';
 import '../models/journal_models.dart';
-import '../services/audio_bytes_loader.dart'
-    if (dart.library.io) '../services/audio_bytes_loader_io.dart' as audio_loader;
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/arc_toast.dart';
 import '../widgets/my_arc_logo.dart';
 import '../widgets/page_container.dart';
+import '../widgets/voice_notes_bar.dart';
 
-/// Phase 3: Private Encrypted Journal Vault (AES-256-GCM + Recovery Key).
-/// Real microphone voice recording & playback, compressed photos, clean distraction-free writing.
+/// Private End-to-End Encrypted Journal Vault (AES-256-GCM + Recovery Key).
+/// - Plaintext lives ONLY in RAM while unlocked.
+/// - Automatically locks whenever My Arc is minimized, backgrounded, or closed.
+/// - Never indexed in global app search; synced strictly as AES-256-GCM ciphertext.
 class JournalScreen extends StatefulWidget {
   const JournalScreen({super.key});
 
@@ -115,18 +111,18 @@ class _JournalScreenState extends State<JournalScreen> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
+          constraints: const BoxConstraints(maxWidth: 420),
           child: ArcSectionCard(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(26),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const MyArcLogo(size: 48),
+                const MyArcLogo(size: 50),
                 const SizedBox(height: 16),
                 Text('Lock Your Journal', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 6),
                 Text(
-                  'AES-256 encrypted locally. Only your passphrase unlocks it.',
+                  'AES-256-GCM encrypted locally. Auto-locks whenever you close the app and is never indexed in global search.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall,
                 ),
@@ -169,7 +165,6 @@ class _JournalScreenState extends State<JournalScreen> {
                       backgroundColor: ArcColors.violet,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
                     ),
                     child: _busy
                         ? const SizedBox(
@@ -177,7 +172,7 @@ class _JournalScreenState extends State<JournalScreen> {
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
-                        : const Text('Create Vault', style: TextStyle(fontWeight: FontWeight.w600)),
+                        : const Text('Create Encrypted Vault'),
                   ),
                 ),
               ],
@@ -236,31 +231,17 @@ class _JournalScreenState extends State<JournalScreen> {
                       child: OutlinedButton.icon(
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: recoveryKey));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Copied'),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
+                          ArcToast.show(context, 'Recovery Key copied',
+                              icon: Icons.check_rounded);
                         },
                         icon: const Icon(Icons.copy_rounded, size: 15),
                         label: const Text('Copy'),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: FilledButton(
                         onPressed: () => setState(() => _pendingRecoveryKey = null),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: theme.colorScheme.onSurface,
-                          foregroundColor: theme.colorScheme.surface,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
                         child: const Text('Continue'),
                       ),
                     ),
@@ -280,18 +261,19 @@ class _JournalScreenState extends State<JournalScreen> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
+          constraints: const BoxConstraints(maxWidth: 420),
           child: ArcSectionCard(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(26),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const MyArcLogo(size: 46),
+                const MyArcLogo(size: 48),
                 const SizedBox(height: 14),
                 Text('Vault Locked', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 4),
                 Text(
-                  '${state.encryptedJournalCount} entr${state.encryptedJournalCount == 1 ? 'y' : 'ies'} encrypted',
+                  '${state.encryptedJournalCount} entr${state.encryptedJournalCount == 1 ? 'y' : 'ies'} encrypted • auto-locks on exit',
+                  textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 18),
@@ -325,7 +307,6 @@ class _JournalScreenState extends State<JournalScreen> {
                       backgroundColor: ArcColors.violet,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
                     ),
                     child: _busy
                         ? const SizedBox(
@@ -333,7 +314,7 @@ class _JournalScreenState extends State<JournalScreen> {
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
-                        : const Text('Unlock', style: TextStyle(fontWeight: FontWeight.w600)),
+                        : const Text('Unlock Vault'),
                   ),
                 ),
               ],
@@ -364,33 +345,28 @@ class _JournalScreenState extends State<JournalScreen> {
                     children: [
                       const Icon(Icons.verified_user_rounded, size: 13, color: ArcColors.violet),
                       const SizedBox(width: 5),
-                      Text('ENCRYPTED', style: theme.textTheme.labelMedium),
+                      Text('AES-256 ENCRYPTED • AUTO-LOCKS ON CLOSE',
+                          style: theme.textTheme.labelMedium),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text('Journal', style: theme.textTheme.headlineMedium),
+                  Text('Private Journal', style: theme.textTheme.headlineMedium),
                 ],
               ),
             ),
             OutlinedButton.icon(
               onPressed: state.lockJournalVault,
               icon: const Icon(Icons.lock_outline_rounded, size: 15),
-              label: const Text('Lock', style: TextStyle(fontSize: 13)),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: theme.colorScheme.onSurface,
-                side: BorderSide(color: theme.colorScheme.outline),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
+              label: const Text('Lock'),
             ),
             const SizedBox(width: 8),
             FilledButton.icon(
               onPressed: () => _openEditor(context),
               icon: const Icon(Icons.edit_outlined, size: 15),
-              label: const Text('Write', style: TextStyle(fontSize: 13)),
+              label: const Text('Write'),
               style: FilledButton.styleFrom(
                 backgroundColor: ArcColors.violet,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
             ),
           ],
@@ -401,24 +377,30 @@ class _JournalScreenState extends State<JournalScreen> {
           controller: _searchCtrl,
           onChanged: (v) => setState(() => _searchQuery = v.trim()),
           decoration: const InputDecoration(
-            hintText: 'Search journal...',
+            hintText: 'Search inside unlocked journal (RAM only)...',
             prefixIcon: Icon(Icons.search_rounded, size: 18),
           ),
         ),
         const SizedBox(height: 20),
 
         if (entries.isEmpty)
-          ArcSectionCard(
-            padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
-            child: Column(
-              children: [
-                const Icon(Icons.auto_stories_outlined, size: 28, color: ArcColors.violet),
-                const SizedBox(height: 10),
-                Text('No entries yet', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text('Tap Write to capture a thought, photo, or voice memo.',
-                    style: theme.textTheme.bodySmall),
-              ],
+          SizedBox(
+            width: double.infinity,
+            child: ArcSectionCard(
+              padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),
+              child: Column(
+                children: [
+                  const Icon(Icons.auto_stories_outlined, size: 30, color: ArcColors.violet),
+                  const SizedBox(height: 10),
+                  Text('Your private reflection space', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Tap Write to capture thoughts, photos, or voice memos. Everything stays encrypted.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           )
         else
@@ -429,7 +411,7 @@ class _JournalScreenState extends State<JournalScreen> {
                 child: InkWell(
                   onTap: () => _openEditor(context, existing: entry),
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -452,10 +434,10 @@ class _JournalScreenState extends State<JournalScreen> {
                               ),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Text(entry.title, style: theme.textTheme.titleMedium),
                         if (entry.body.isNotEmpty) ...[
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 5),
                           Text(
                             entry.body,
                             maxLines: 3,
@@ -474,7 +456,8 @@ class _JournalScreenState extends State<JournalScreen> {
                               if (entry.photos.isNotEmpty)
                                 _MediaBadge(
                                   icon: Icons.photo_outlined,
-                                  label: '${entry.photos.length} photo${entry.photos.length == 1 ? '' : 's'}',
+                                  label:
+                                      '${entry.photos.length} photo${entry.photos.length == 1 ? '' : 's'}',
                                   color: ArcColors.sky,
                                 ),
                               if (entry.voiceNotes.isNotEmpty)
@@ -519,19 +502,12 @@ class _JournalEditorSheet extends StatefulWidget {
 class _JournalEditorSheetState extends State<_JournalEditorSheet> {
   final _uuid = const Uuid();
   final _picker = ImagePicker();
-  final _recorder = AudioRecorder();
-  final _player = AudioPlayer();
 
   late final TextEditingController _titleCtrl;
   late final TextEditingController _bodyCtrl;
   EnergyTag? _energyTag;
   late List<JournalPhoto> _photos;
   late List<JournalVoiceNote> _voiceNotes;
-
-  bool _isRecording = false;
-  int _recordSeconds = 0;
-  Timer? _recordTimer;
-  String? _playingVoiceId;
 
   @override
   void initState() {
@@ -541,20 +517,22 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
     _energyTag = widget.existing?.energyTag;
     _photos = List<JournalPhoto>.from(widget.existing?.photos ?? const []);
     _voiceNotes = List<JournalVoiceNote>.from(widget.existing?.voiceNotes ?? const []);
-
-    _player.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _playingVoiceId = null);
+    _bodyCtrl.addListener(() {
+      if (mounted) setState(() {});
     });
   }
 
   @override
   void dispose() {
-    _recordTimer?.cancel();
-    _recorder.dispose();
-    _player.dispose();
     _titleCtrl.dispose();
     _bodyCtrl.dispose();
     super.dispose();
+  }
+
+  int get _wordCount {
+    final t = _bodyCtrl.text.trim();
+    if (t.isEmpty) return 0;
+    return t.split(RegExp(r'\s+')).length;
   }
 
   Future<void> _pickPhoto() async {
@@ -566,6 +544,7 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _photos.add(
           JournalPhoto(
@@ -577,127 +556,8 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
       });
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not open photo picker.'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _toggleVoiceRecording() async {
-    if (_isRecording) {
-      _recordTimer?.cancel();
-      String? recordedPath;
-      try {
-        recordedPath = await _recorder.stop();
-      } catch (_) {}
-      final secs = _recordSeconds < 1 ? 1 : _recordSeconds;
-      String audioB64 = '';
-      if (recordedPath != null && recordedPath.isNotEmpty) {
-        final rawBytes = await audio_loader.readRecordedAudioBytes(recordedPath);
-        if (rawBytes != null && rawBytes.isNotEmpty) {
-          audioB64 = base64Encode(rawBytes);
-        }
-      }
-      if (mounted) {
-        setState(() {
-          _isRecording = false;
-          _voiceNotes.add(
-            JournalVoiceNote(
-              id: _uuid.v4(),
-              label: 'Voice ${_voiceNotes.length + 1}',
-              durationSeconds: secs,
-              audioPathOrUrl: recordedPath ?? '',
-              audioBytesBase64: audioB64,
-              mimeType: kIsWeb ? 'audio/webm' : 'audio/mp4',
-              createdAt: DateTime.now().toUtc(),
-            ),
-          );
-          _recordSeconds = 0;
-        });
-      }
-    } else {
-      try {
-        final hasPerm = await _recorder.hasPermission();
-        if (!hasPerm) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Microphone permission required to record voice notes.'),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-          }
-          return;
-        }
-        String path = '';
-        if (!kIsWeb) {
-          final dir = await getApplicationDocumentsDirectory();
-          path = '${dir.path}/my_arc_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-        }
-        await _recorder.start(
-          RecordConfig(
-            encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
-            bitRate: 64000,
-          ),
-          path: path,
-        );
-        if (mounted) {
-          setState(() {
-            _isRecording = true;
-            _recordSeconds = 0;
-          });
-          _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-            if (mounted) setState(() => _recordSeconds++);
-          });
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Mic unavailable: $e'),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  Future<void> _togglePlayVoice(JournalVoiceNote note) async {
-    if (_playingVoiceId == note.id) {
-      await _player.stop();
-      setState(() => _playingVoiceId = null);
-      return;
-    }
-    try {
-      await _player.stop();
-      await _player.setVolume(1.0);
-      if (note.audioBytesBase64.isNotEmpty) {
-        final bytes = base64Decode(note.audioBytesBase64);
-        await _player.play(BytesSource(bytes, mimeType: note.mimeType));
-      } else if (note.audioPathOrUrl.isNotEmpty) {
-        if (kIsWeb ||
-            note.audioPathOrUrl.startsWith('http') ||
-            note.audioPathOrUrl.startsWith('blob:')) {
-          await _player.play(UrlSource(note.audioPathOrUrl));
-        } else {
-          await _player.play(DeviceFileSource(note.audioPathOrUrl));
-        }
-      } else {
-        if (mounted) {
-          ArcToast.show(context, 'Re-record voice memo to save audio bytes',
-              icon: Icons.mic_none_rounded);
-        }
-        return;
-      }
-      setState(() => _playingVoiceId = note.id);
-    } catch (_) {
-      if (mounted) {
-        ArcToast.show(context, 'Could not play voice memo', icon: Icons.volume_off_rounded);
+        ArcToast.show(context, 'Could not open photo picker',
+            icon: Icons.photo_outlined);
       }
     }
   }
@@ -736,13 +596,13 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740),
+          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 680),
           child: Container(
             margin: const EdgeInsets.all(14),
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(color: theme.colorScheme.outline),
             ),
             child: SingleChildScrollView(
@@ -752,9 +612,12 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.lock_rounded, size: 13, color: ArcColors.violet),
+                      const Icon(Icons.lock_rounded, size: 14, color: ArcColors.violet),
                       const SizedBox(width: 6),
-                      Text('PRIVATE ENTRY', style: theme.textTheme.labelMedium),
+                      Text(
+                        'ENCRYPTED ENTRY • $_wordCount WORDS',
+                        style: theme.textTheme.labelMedium,
+                      ),
                       const Spacer(),
                       if (widget.existing != null)
                         IconButton(
@@ -773,14 +636,12 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                     ],
                   ),
                   const SizedBox(height: 10),
-
-                  // Borderless Title (fixed focus border!)
                   TextField(
                     controller: _titleCtrl,
                     autofocus: widget.existing == null,
-                    style: theme.textTheme.titleLarge,
+                    style: theme.textTheme.headlineMedium?.copyWith(fontSize: 22),
                     decoration: const InputDecoration(
-                      hintText: 'Title',
+                      hintText: 'Entry title...',
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
@@ -788,16 +649,14 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                       contentPadding: EdgeInsets.zero,
                     ),
                   ),
-                  const SizedBox(height: 8),
-
-                  // Clean padded distraction-free body (fixed focus border!)
+                  const SizedBox(height: 10),
                   TextField(
                     controller: _bodyCtrl,
-                    maxLines: 8,
-                    minLines: 4,
-                    style: theme.textTheme.bodyLarge?.copyWith(height: 1.55),
+                    maxLines: 11,
+                    minLines: 6,
+                    style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                     decoration: const InputDecoration(
-                      hintText: 'Start writing...',
+                      hintText: 'Write freely and privately...',
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
@@ -806,8 +665,6 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                     ),
                   ),
                   const SizedBox(height: 14),
-
-                  // Optional Energy Tag
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -817,14 +674,14 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                           onTap: () => setState(
                             () => _energyTag = _energyTag == tag ? null : tag,
                           ),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(9),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                             decoration: BoxDecoration(
                               color: _energyTag == tag
                                   ? ArcColors.violet.withValues(alpha: 0.16)
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(9),
                               border: Border.all(
                                 color: _energyTag == tag
                                     ? ArcColors.violet
@@ -843,26 +700,24 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                         ),
                     ],
                   ),
-
-                  // Photos strip
                   if (_photos.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     SizedBox(
-                      height: 84,
+                      height: 88,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: _photos.length,
-                        separatorBuilder: (ctx, idx) => const SizedBox(width: 8),
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
                         itemBuilder: (_, i) {
                           final p = _photos[i];
                           return Stack(
                             children: [
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(11),
                                 child: Image.memory(
                                   base64Decode(p.bytesBase64),
-                                  width: 84,
-                                  height: 84,
+                                  width: 88,
+                                  height: 88,
                                   cacheWidth: 240,
                                   fit: BoxFit.cover,
                                 ),
@@ -889,111 +744,30 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
                       ),
                     ),
                   ],
-
-                  // Playable Voice Notes!
-                  if (_voiceNotes.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _voiceNotes.asMap().entries.map((e) {
-                        final v = e.value;
-                        final isPlaying = _playingVoiceId == v.id;
-                        return InkWell(
-                          onTap: () => _togglePlayVoice(v),
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: ArcColors.violet.withValues(alpha: isPlaying ? 0.25 : 0.14),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: ArcColors.violet.withValues(alpha: isPlaying ? 0.7 : 0.3),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  isPlaying ? Icons.stop_circle_rounded : Icons.play_circle_fill_rounded,
-                                  size: 18,
-                                  color: ArcColors.violet,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '${v.label} • ${v.formattedDuration}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: ArcColors.violet,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                GestureDetector(
-                                  onTap: () {
-                                    if (isPlaying) _player.stop();
-                                    setState(() => _voiceNotes.removeAt(e.key));
-                                  },
-                                  child: const Icon(Icons.close_rounded,
-                                      size: 14, color: ArcColors.violet),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-
+                  const SizedBox(height: 14),
+                  VoiceNotesBar(
+                    voiceNotes: _voiceNotes,
+                    onChanged: (list) => setState(() => _voiceNotes = list),
+                  ),
                   const SizedBox(height: 14),
                   const Divider(),
                   const SizedBox(height: 10),
-
                   Row(
                     children: [
                       OutlinedButton.icon(
                         onPressed: _pickPhoto,
                         icon: const Icon(Icons.photo_outlined, size: 16),
-                        label: const Text('Photo', style: TextStyle(fontSize: 12.5)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: theme.colorScheme.onSurface,
-                          side: BorderSide(color: theme.colorScheme.outline),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: _toggleVoiceRecording,
-                        icon: Icon(
-                          _isRecording ? Icons.stop_rounded : Icons.mic_none_rounded,
-                          size: 16,
-                          color: _isRecording ? ArcColors.coral : null,
-                        ),
-                        label: Text(
-                          _isRecording ? 'Stop (${_recordSeconds}s)' : 'Record',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: _isRecording ? ArcColors.coral : null,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: theme.colorScheme.onSurface,
-                          side: BorderSide(
-                            color: _isRecording ? ArcColors.coral : theme.colorScheme.outline,
-                          ),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                        ),
+                        label: const Text('Photo'),
                       ),
                       const Spacer(),
-                      FilledButton(
+                      FilledButton.icon(
                         onPressed: _save,
+                        icon: const Icon(Icons.lock_rounded, size: 15),
+                        label: const Text('Encrypt & Save'),
                         style: FilledButton.styleFrom(
                           backgroundColor: ArcColors.violet,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w600)),
                       ),
                     ],
                   ),

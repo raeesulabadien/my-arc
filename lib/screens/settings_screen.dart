@@ -133,6 +133,37 @@ class SettingsScreen extends StatelessWidget {
               ),
               if (state.notificationsEnabled) ...[
                 const Divider(height: 1),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+                  title: Text('Task Due Reminders', style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['tasks'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('tasks', v),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+                  title: Text('Calendar Event Alerts (10m before)',
+                      style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['events'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('events', v),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+                  title: Text('Namaz Time Reminders', style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['prayers'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('prayers', v),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+                  title: Text('Morning Plan & Evening Shutdown Digest',
+                      style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['digest'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('digest', v),
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.notifications_active_outlined, size: 20),
                   title: Text('Send Test Notification', style: theme.textTheme.titleMedium),
@@ -165,6 +196,81 @@ class SettingsScreen extends StatelessWidget {
                     style: theme.textTheme.bodySmall),
                 value: state.batterySavingMode,
                 onChanged: state.setBatterySavingMode,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 22),
+
+        // 2b. Workspace Tools, Widgets, Tour & Smart Learning
+        Text('WORKSPACE, WIDGETS & TOUR', style: theme.textTheme.labelMedium),
+        const SizedBox(height: 8),
+        ArcSectionCard(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.widgets_outlined,
+                    size: 20, color: ArcColors.brandSky),
+                title: Text('Open Widget Companion Hub',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Compact interactive dashboard for tasks, habits, quick capture, focus & schedule (Ctrl+Shift+M)',
+                  style: theme.textTheme.bodySmall,
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: state.toggleMiniWidgetMode,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.explore_outlined,
+                    size: 20, color: ArcColors.emerald),
+                title: Text('Interactive App Tour Guide',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Walk through each tab and power shortcut in 60 seconds',
+                  style: theme.textTheme.bodySmall,
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => state.startOnboarding(tourOnly: true),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined,
+                    size: 20, color: ArcColors.amber),
+                title: Text('Replay Full Welcome & Quotes',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Revisit the welcome setup and 3 motivational focus quotes',
+                  style: theme.textTheme.bodySmall,
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => state.startOnboarding(tourOnly: false),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.psychology_outlined,
+                    size: 20, color: ArcColors.violet),
+                title: Text('Smart NLP Task Learning',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  '${state.nlpMemory.length} learned keyword-to-project patterns active locally',
+                  style: theme.textTheme.bodySmall,
+                ),
+                trailing: state.nlpMemory.isEmpty
+                    ? null
+                    : TextButton(
+                        onPressed: () async {
+                          await state.clearNlpMemory();
+                          if (context.mounted) {
+                            ArcToast.show(
+                              context,
+                              'Reset learned task suggestions',
+                              icon: Icons.refresh_rounded,
+                            );
+                          }
+                        },
+                        child: const Text('Reset'),
+                      ),
               ),
             ],
           ),

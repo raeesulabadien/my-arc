@@ -1,6 +1,8 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:my_arc/models/note_item.dart';
 import 'package:my_arc/models/task_item.dart';
+import 'package:my_arc/services/file_upload_service.dart';
 import 'package:my_arc/services/local_store.dart';
 import 'package:my_arc/services/nlp_parser.dart';
 import 'package:my_arc/services/sound_service.dart';
@@ -298,6 +300,134 @@ void main() {
       // Deleted task stays deleted!
       final tasks = merged['tasks'] as List;
       expect(tasks.first['deletedAt'], '2026-12-25T12:00:00Z');
+    });
+  });
+
+  group('v3 Upgrades: Notes Catcher, Adaptive NLP, Journal Auto-Lock & Search Isolation', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      SoundService.enabled = false;
+    });
+
+    test('adaptive NLP parses priorities, relative offsets, and learns keyword -> project habits', () {
+      final ref = DateTime(2026, 12, 25, 10, 0); // Friday
+      final p = NlpTaskParser.parse(
+        'Deploy production hotfix in 2 hours p1 #work !',
+        referenceNow: ref,
+      );
+      expect(p.cleanTitle, 'Deploy production hotfix');
+      expect(p.priority, 1);
+      expect(p.dueDate, DateTime(2026, 12, 25));
+      expect(p.dueTimeMinutes, 12 * 60);
+      expect(p.project, 'work');
+      expect(p.isHighlight, isTrue);
+
+      final memory = NlpTaskParser.learnFromTask(
+        cleanTitle: 'Prepare algorithms homework',
+        project: 'study',
+        currentMemory: const {},
+      );
+      expect(memory['algorithms'], 'study');
+
+      final learned = NlpTaskParser.parse(
+        'Revise algorithms chapter 4 tomorrow',
+        referenceNow: ref,
+        learnedMemory: memory,
+      );
+      expect(learned.project, 'study');
+      expect(learned.projectLearnedFromHistory, isTrue);
+    });
+
+    test('NoteItem toggles interactive checklists and Web Clipper strips tracking params', () {
+      final now = DateTime.now().toUtc();
+      final note = NoteItem(
+        id: 'n1',
+        title: 'Reading Checklist',
+        body: '# Chapter 1\n- [ ] First takeaway\n- [x] Second takeaway',
+        createdAt: now,
+        updatedAt: now,
+      );
+      expect(note.checklistStats.done, 1);
+      expect(note.checklistStats.total, 2);
+
+      final toggled = note.toggleChecklistAtLine(1);
+      expect(toggled.checklistStats.done, 2);
+      expect(toggled.body.contains('- [x] First takeaway'), isTrue);
+
+      final clipped = FileUploadService.parseWebUrl(
+        'https://readwise.io/blog/how-to-remember-books?utm_source=twitter&utm_medium=social&fbclid=12345',
+      );
+      expect(clipped.cleanUrl, 'https://readwise.io/blog/how-to-remember-books');
+      expect(clipped.domain, 'readwise.io');
+      expect(clipped.suggestedTitle, 'How to remember books · readwise.io');
+    });
+
+    test('Encrypted Journal auto-locks on background and NEVER appears in Global Search', () async {
+      final store = LocalStore();
+      final state = AppState(store);
+      await state.init();
+      SoundService.enabled = false;
+
+      // Save a normal note and a private encrypted journal entry
+      await state.saveNote(
+        title: 'Distributed Systems Clip',
+        body: '> Raft consensus leader election notes',
+        sourceUrl: 'https://raft.github.io',
+        tags: const ['systems'],
+      );
+
+      await state.setupJournalVault('strong-passphrase-99');
+      expect(state.isVaultUnlocked, isTrue);
+      await state.saveJournalEntry(
+        title: 'UltraPrivateVaultTitle777',
+        body: 'UltraPrivateVaultSecretBody777',
+      );
+      expect(state.unlockedJournalEntries.length, 1);
+
+      // Global search finds the note, NEVER the private journal entry (even while unlocked!)
+      expect(state.searchEverywhere('Consensus').length, 1);
+      expect(state.searchEverywhere('UltraPrivateVaultTitle777'), isEmpty);
+      expect(state.searchEverywhere('UltraPrivateVaultSecretBody777'), isEmpty);
+
+      // Backgrounding/minimizing the app immediately locks the vault & wipes RAM plaintext
+      state.onAppBackgrounded();
+      expect(state.isVaultUnlocked, isFalse);
+      expect(state.unlockedJournalEntries, isEmpty);
+    });
+
+    test('SyncEngine v3 merges notes and learned nlpMemory conflict-free', () {
+      final local = {
+        'notes': [
+          {
+            'id': 'n1',
+            'title': 'Older local note',
+            'body': 'v1',
+            'createdAt': '2026-12-25T08:00:00Z',
+            'updatedAt': '2026-12-25T08:00:00Z',
+          }
+        ],
+        'nlpMemory': {'calculus': 'study'},
+      };
+      final remote = {
+        'notes': [
+          {
+            'id': 'n1',
+            'title': 'Newer remote note',
+            'body': 'v2',
+            'createdAt': '2026-12-25T08:00:00Z',
+            'updatedAt': '2026-12-25T11:00:00Z',
+          }
+        ],
+        'nlpMemory': {'client': 'work'},
+      };
+      final merged = SyncEngine.mergeSnapshots(local, remote);
+      final notes = merged['notes'] as List;
+      expect(notes.first['title'], 'Newer remote note');
+      final mem = merged['nlpMemory'] as Map<String, String>;
+      expect(mem['calculus'], 'study');
+      expect(mem['client'], 'work');
     });
   });
 }

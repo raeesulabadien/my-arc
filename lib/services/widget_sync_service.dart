@@ -1,12 +1,20 @@
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 
-/// Pushes rich daily snapshots to ALL native Android Home-Screen Widgets
-/// (4x2 Today Dashboard, 2x2 Mini Arc Ring, and 4x1 Quick Strip).
+/// Pushes rich daily snapshots to ALL 6 native Android Home-Screen Widgets:
+/// 1. MyArcWidgetProvider (4x2 Concise Daily View)
+/// 2. MyArcTasksWidgetProvider (4x3 Tasks & Habits Checklist)
+/// 3. MyArcMiniWidgetProvider (2x2 Daily Progress Ring)
+/// 4. MyArcFocusScheduleWidgetProvider (4x2 Focus Timer & Calendar Agenda)
+/// 5. MyArcNotesWidgetProvider (4x2 Pinned Notes & Thought Catcher)
+/// 6. MyArcQuickBarWidgetProvider (4x1 Quick Capture Strip: +Task, +Note, Timer, Journal)
 class WidgetSyncService {
   static const List<String> androidWidgetNames = [
     'MyArcWidgetProvider',
+    'MyArcTasksWidgetProvider',
     'MyArcMiniWidgetProvider',
+    'MyArcFocusScheduleWidgetProvider',
+    'MyArcNotesWidgetProvider',
     'MyArcQuickBarWidgetProvider',
   ];
 
@@ -16,9 +24,14 @@ class WidgetSyncService {
     required int tasksDone,
     required int tasksRemaining,
     required int focusMinutes,
+    required String focusStatus,
     required String topHighlight,
     required List<String> topTasks,
+    required String habitsSummary,
     required String nextEvent,
+    required String pinnedNoteTitle,
+    required String pinnedNoteSnippet,
+    required int notesCount,
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
@@ -28,6 +41,7 @@ class WidgetSyncService {
         HomeWidget.saveWidgetData<int>('tasks_done', tasksDone),
         HomeWidget.saveWidgetData<int>('tasks_remaining', tasksRemaining),
         HomeWidget.saveWidgetData<int>('focus_minutes', focusMinutes),
+        HomeWidget.saveWidgetData<String>('focus_status', focusStatus),
         HomeWidget.saveWidgetData<String>(
           'top_highlight',
           topHighlight.isNotEmpty ? topHighlight : 'All clear — stay in flow',
@@ -44,15 +58,21 @@ class WidgetSyncService {
           'task_3',
           topTasks.length > 2 ? topTasks[2] : '',
         ),
+        HomeWidget.saveWidgetData<String>(
+          'task_4',
+          topTasks.length > 3 ? topTasks[3] : '',
+        ),
+        HomeWidget.saveWidgetData<String>('habits_summary', habitsSummary),
         HomeWidget.saveWidgetData<String>('next_event', nextEvent),
+        HomeWidget.saveWidgetData<String>('pinned_note_title', pinnedNoteTitle),
+        HomeWidget.saveWidgetData<String>('pinned_note_snippet', pinnedNoteSnippet),
+        HomeWidget.saveWidgetData<int>('notes_count', notesCount),
       ]);
       for (final name in androidWidgetNames) {
         try {
           await HomeWidget.updateWidget(androidName: name);
         } catch (_) {}
       }
-    } catch (_) {
-      // Safe no-op if no widget is pinned yet
-    }
+    } catch (_) {}
   }
 }
