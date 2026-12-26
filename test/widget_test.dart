@@ -600,35 +600,53 @@ void main() {
       );
     });
 
-    test('deterministic starter & recurring spawn IDs prevent future duplicates without deleting existing user records',
+    test('deterministic intro IDs, deletion tombstones & recurring spawns never resurrect deleted items',
         () async {
-      // Two fresh devices seed deterministic starter IDs
+      // Fresh device seeds clean introductory items with epoch-old timestamps
+      SoundService.testSilentOverride = true;
       final s1 = AppState(LocalStore());
       await s1.init();
-      SoundService.enabled = false;
-      expect(s1.activeTasks.any((t) => t.id == 'starter_task_quran'), isTrue);
+      expect(s1.activeTasks.any((t) => t.id == 'intro_task_welcome'), isTrue);
 
-      // Completing recurring task produces deterministic next-day ID
-      final res = await s1.toggleTaskCompletion('starter_task_quran');
-      expect(res.spawnedNextId, startsWith('starter_task_quran_rec_'));
+      // Deleting intro task sets BOTH deletedAt and updatedAt so a fresh install NEVER resurrects it!
+      await s1.deleteTask('intro_task_welcome');
+      expect(s1.activeTasks.any((t) => t.id == 'intro_task_welcome'), isFalse);
+      final deletedSnapshot = s1.buildSnapshotMap();
+
+      // Simulate a brand-new second device freshly seeding intro_task_welcome (epoch 2025-01-01)
+      SharedPreferences.setMockInitialValues({});
+      final s2 = AppState(LocalStore());
+      await s2.init();
+      final merged = SyncEngine.mergeSnapshots(s2.buildSnapshotMap(), deletedSnapshot);
+      final mergedIntro = (merged['tasks'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((t) => t['id'] == 'intro_task_welcome');
+      expect(mergedIntro['deletedAt'], isNotNull);
+
+      // Completing a recurring task produces deterministic next-day ID
+      final recTask = await s2.addTaskFromParsed(
+        NlpTaskParser.parse('Morning walk daily today'),
+      );
+      final res = await s2.toggleTaskCompletion(recTask.id);
+      expect(res.spawnedNextId, startsWith('${recTask.id}_rec_'));
 
       // Existing distinct user records with identical titles are NEVER silently deleted during merge
       final existingUserLocal = {
         'tasks': [
           {
             'id': 'legacy_user_uuid_1',
-            'title': 'Recite Quran — Rubah (¼ Para)',
+            'title': 'Daily reading',
             'updatedAt': '2026-12-26T08:00:00Z',
           },
           {
             'id': 'legacy_user_uuid_2',
-            'title': 'Recite Quran — Rubah (¼ Para)',
+            'title': 'Daily reading',
             'updatedAt': '2026-12-26T08:05:00Z',
           },
         ],
       };
-      final merged = SyncEngine.mergeSnapshots(existingUserLocal, {'tasks': []});
-      expect((merged['tasks'] as List).length, 2);
+      final mergedExisting = SyncEngine.mergeSnapshots(existingUserLocal, {'tasks': []});
+      expect((mergedExisting['tasks'] as List).length, 2);
     });
 
     test('Inbox default, Overdue reschedule, Skip recurring occurrence & nav history work cleanly',
@@ -659,13 +677,16 @@ void main() {
       expect(state.todayDueTasks.any((t) => t.id == inboxTask.id), isTrue);
 
       // 3. Skip recurring occurrence advances due date without completing or deleting series
-      final next = await state.skipRecurringOccurrence('starter_task_quran');
+      final dailyTask = await state.addTaskFromParsed(
+        NlpTaskParser.parse('Read 10 pages daily today'),
+      );
+      final next = await state.skipRecurringOccurrence(dailyTask.id);
       expect(next, isNotNull);
-      final updatedQuran =
-          state.activeTasks.firstWhere((t) => t.id == 'starter_task_quran');
-      expect(updatedQuran.isCompleted, isFalse);
-      expect(updatedQuran.recurrence, TaskRecurrence.daily);
-      expect(updatedQuran.dueDate, next);
+      final updatedDaily =
+          state.activeTasks.firstWhere((t) => t.id == dailyTask.id);
+      expect(updatedDaily.isCompleted, isFalse);
+      expect(updatedDaily.recurrence, TaskRecurrence.daily);
+      expect(updatedDaily.dueDate, next);
 
       // 4. Navigation history returns cleanly
       state.selectPrimaryDestination(AppDestination.today);
@@ -685,7 +706,7 @@ void main() {
       await s1.addTaskFromParsed(NlpTaskParser.parse('Persistent inbox capture #work'));
       await s1.saveNote(title: 'Persisted Catcher Note', body: '- [ ] Check persistence');
       await s1.togglePrayerQuick(today, 'Fajr');
-      await s1.logHabitProgress('habit_quran', 0.5);
+      await s1.logHabitProgress('intro_habit_checkin', 1);
       await s1.setupJournalVault('restart-test-pass');
       await s1.saveJournalEntry(
         title: 'Private Night Reflection',
@@ -699,7 +720,7 @@ void main() {
       expect(s2.inboxTasks.any((t) => t.title == 'Persistent inbox capture'), isTrue);
       expect(s2.allActiveNotesUnfiltered.any((n) => n.title == 'Persisted Catcher Note'), isTrue);
       expect(s2.prayerStatusFor(today, 'Fajr'), isNot(PrayerStatus.none));
-      expect(s2.habitAllTimeTotal('habit_quran'), 0.5);
+      expect(s2.habitAllTimeTotal('intro_habit_checkin'), 1);
 
       // Journal must start locked after restart and never leak plaintext into search
       expect(s2.isVaultConfigured, isTrue);

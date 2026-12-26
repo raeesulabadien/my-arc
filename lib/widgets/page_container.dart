@@ -21,7 +21,10 @@ class ArcPageScroll extends StatelessWidget {
             ? (constraints.maxWidth - maxWidth) / 2
             : 18.0;
         return ListView(
-          physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+          physics: isCompact
+              ? const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics())
+              : const ClampingScrollPhysics(),
           padding: EdgeInsets.fromLTRB(
             horizontalPad,
             isCompact ? 14 : 20,

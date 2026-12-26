@@ -54,32 +54,37 @@ class SoundService {
   }
 
   static void playCreate() {
-    if (!enabled || testSilentOverride) return;
+    if (testSilentOverride) return;
     _haptic(HapticFeedback.selectionClick);
+    if (!enabled) return;
     _playBytes(_createWav, volume: 0.38);
   }
 
   static void playComplete() {
-    if (!enabled || testSilentOverride) return;
-    _haptic(HapticFeedback.lightImpact);
+    if (testSilentOverride) return;
+    _haptic(HapticFeedback.mediumImpact);
+    if (!enabled) return;
     _playBytes(_completeWav, volume: 0.44);
   }
 
   static void playUndo() {
-    if (!enabled || testSilentOverride) return;
-    _haptic(HapticFeedback.selectionClick);
+    if (testSilentOverride) return;
+    _haptic(HapticFeedback.lightImpact);
+    if (!enabled) return;
     _playBytes(_undoWav, volume: 0.36);
   }
 
   static void playClear() {
-    if (!enabled || testSilentOverride) return;
+    if (testSilentOverride) return;
     _haptic(HapticFeedback.selectionClick);
+    if (!enabled) return;
     _playBytes(_undoWav, volume: 0.38);
   }
 
   static void playTimerDone() {
-    if (!enabled || testSilentOverride) return;
-    _haptic(HapticFeedback.mediumImpact);
+    if (testSilentOverride) return;
+    _haptic(HapticFeedback.heavyImpact);
+    if (!enabled) return;
     _playBytes(_timerDoneWav, volume: 0.52);
   }
 

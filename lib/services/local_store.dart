@@ -21,6 +21,8 @@ class LocalStore {
   static const _prayerLogsKey = 'my_arc_prayer_logs_v1';
   static const _prayerUpdatedAtKey = 'my_arc_prayer_updated_at_v1';
   static const _themeKey = 'my_arc_theme_mode_v1';
+  static const _accentKey = 'my_arc_accent_preset_v1';
+  static const _introSeededKey = 'my_arc_intro_seeded_v1';
   static const _soundKey = 'my_arc_sound_enabled_v1';
   static const _batteryKey = 'my_arc_battery_saving_v1';
   static const _notificationsKey = 'my_arc_notifications_enabled_v1';
@@ -188,6 +190,10 @@ class LocalStore {
     await _prefs.setString(_vaultConfigKey, jsonEncode(config.toJson()));
   }
 
+  Future<void> clearVaultConfig() async {
+    await _prefs.remove(_vaultConfigKey);
+  }
+
   List<EncryptedJournalRecord> loadJournalRecords() {
     final raw = _prefs.getString(_journalRecordsKey);
     if (raw == null || raw.isEmpty) return [];
@@ -259,6 +265,24 @@ class LocalStore {
       'digest': decoded['digest'] as bool? ?? true,
       'focus': decoded['focus'] as bool? ?? true,
     };
+  }
+
+  String loadAccentPreset() => _prefs.getString(_accentKey) ?? 'arcBlue';
+
+  Future<void> saveAccentPreset(String preset) async {
+    await _prefs.setString(_accentKey, preset);
+  }
+
+  bool loadIntroSeeded() {
+    final explicit = _prefs.getBool(_introSeededKey);
+    if (explicit != null) return explicit;
+    return _prefs.containsKey(_tasksKey) ||
+        _prefs.containsKey(_eventsKey) ||
+        _prefs.containsKey(_notesKey);
+  }
+
+  Future<void> saveIntroSeeded(bool seeded) async {
+    await _prefs.setBool(_introSeededKey, seeded);
   }
 
   Future<void> saveNotificationPrefs(Map<String, bool> prefs) async {

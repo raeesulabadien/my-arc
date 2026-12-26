@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../models/attachment_item.dart';
@@ -190,264 +191,290 @@ class _QuickAddContentState extends State<_QuickAddContent> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
+    final primary = theme.colorScheme.primary;
+    final muted = theme.textTheme.bodySmall?.color ?? theme.colorScheme.onSurface;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final isWide = MediaQuery.sizeOf(context).width >= 680;
     final allAttachments = [..._parsed.extractedLinks, ..._extraAttachments];
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: Container(
-            margin: const EdgeInsets.all(14),
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: theme.colorScheme.outline),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.32),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
+      child: SafeArea(
+        top: false,
+        child: Align(
+          alignment: isWide ? Alignment.center : Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isWide ? 640 : double.infinity,
+              maxHeight: (MediaQuery.sizeOf(context).height - bottomInset - 32)
+                  .clamp(280.0, 560.0),
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _ModeTogglePill(
-                        label: 'Task',
-                        icon: Icons.check_circle_outline_rounded,
-                        selected: _mode == QuickCaptureMode.task,
-                        onTap: () => setState(() {
-                          _mode = QuickCaptureMode.task;
-                          _userPinnedMode = true;
-                        }),
-                      ),
-                      const SizedBox(width: 6),
-                      _ModeTogglePill(
-                        label: 'Note / Clip',
-                        icon: Icons.sticky_note_2_outlined,
-                        selected: _mode == QuickCaptureMode.note,
-                        onTap: () => setState(() {
-                          _mode = QuickCaptureMode.note;
-                          _userPinnedMode = true;
-                        }),
-                      ),
-                      const SizedBox(width: 6),
-                      _ModeTogglePill(
-                        label: 'Event',
-                        icon: Icons.event_rounded,
-                        selected: _mode == QuickCaptureMode.event,
-                        onTap: () => setState(() {
-                          _mode = QuickCaptureMode.event;
-                          _userPinnedMode = true;
-                        }),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: _attachUrlPrompt,
-                        tooltip: 'Attach Web Link / URL',
-                        icon: const Icon(Icons.link_rounded, size: 19),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      IconButton(
-                        onPressed: _attachFilePrompt,
-                        tooltip: 'Upload File (PDF / Doc / Image)',
-                        icon: const Icon(Icons.attach_file_rounded, size: 19),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close_rounded, size: 19),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
+            child: Container(
+              margin: isWide ? const EdgeInsets.all(16) : EdgeInsets.zero,
+              padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                borderRadius: isWide
+                    ? BorderRadius.circular(20)
+                    : const BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border.all(color: theme.colorScheme.outline),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.28),
+                    blurRadius: 22,
+                    offset: const Offset(0, -4),
                   ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _controller,
-                    autofocus: true,
-                    textInputAction: _mode == QuickCaptureMode.note
-                        ? TextInputAction.next
-                        : TextInputAction.done,
-                    onSubmitted: (_) {
-                      if (_mode != QuickCaptureMode.note) _submit();
-                    },
-                    style: theme.textTheme.titleMedium?.copyWith(fontSize: 16.5),
-                    decoration: InputDecoration(
-                      hintText: switch (_mode) {
-                        QuickCaptureMode.task => 'Add your task...',
-                        QuickCaptureMode.note => 'Note title or paste a URL to clip...',
-                        QuickCaptureMode.event => 'Add your event...',
-                      },
-                      hintStyle: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w400,
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.36),
-                      ),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  if (_mode == QuickCaptureMode.note) ...[
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _noteBodyCtrl,
-                      minLines: 2,
-                      maxLines: 5,
-                      style: theme.textTheme.bodyMedium,
-                      decoration: const InputDecoration(
-                        hintText: 'Thoughts, > quote highlight, - [ ] checklist, or #tags...',
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 140),
-                    curve: Curves.easeOutCubic,
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+                ],
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        if (_mode == QuickCaptureMode.task &&
-                            _parsed.dueDate == null &&
-                            _parsed.dueTimeMinutes == null &&
-                            _parsed.recurrence == TaskRecurrence.none)
-                          const _ParsedPill(
-                            icon: Icons.inbox_rounded,
-                            label: 'Inbox',
-                            color: ArcColors.brandSky,
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _ModeTogglePill(
+                                  label: 'Task',
+                                  icon: Icons.check_circle_outline_rounded,
+                                  selected: _mode == QuickCaptureMode.task,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _mode = QuickCaptureMode.task;
+                                      _userPinnedMode = true;
+                                    });
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                _ModeTogglePill(
+                                  label: 'Note',
+                                  icon: Icons.sticky_note_2_outlined,
+                                  selected: _mode == QuickCaptureMode.note,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _mode = QuickCaptureMode.note;
+                                      _userPinnedMode = true;
+                                    });
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                _ModeTogglePill(
+                                  label: 'Event',
+                                  icon: Icons.event_rounded,
+                                  selected: _mode == QuickCaptureMode.event,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _mode = QuickCaptureMode.event;
+                                      _userPinnedMode = true;
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
-                        if (_mode != QuickCaptureMode.note && _parsed.dueDate != null)
-                          _ParsedPill(
-                            icon: Icons.calendar_today_rounded,
-                            label: _formatDate(_parsed.dueDate!),
-                            color: ArcColors.sky,
-                          ),
-                        if (_mode != QuickCaptureMode.note && _parsed.dueTimeMinutes != null)
-                          _ParsedPill(
-                            icon: Icons.schedule_rounded,
-                            label: _parsed.endTimeMinutes != null
-                                ? '${_formatMinutes(_parsed.dueTimeMinutes!)} – ${_formatMinutes(_parsed.endTimeMinutes!)}'
-                                : _formatMinutes(_parsed.dueTimeMinutes!),
-                            color: ArcColors.amber,
-                          ),
-                        if (_parsed.location.isNotEmpty)
-                          _ParsedPill(
-                            icon: Icons.place_outlined,
-                            label: _parsed.location,
-                            color: ArcColors.teal,
-                          ),
-                        if (_mode == QuickCaptureMode.task && _parsed.priority < 4)
-                          _ParsedPill(
-                            icon: Icons.flag_rounded,
-                            label: 'P${_parsed.priority}',
-                            color: _parsed.priority == 1
-                                ? ArcColors.coral
-                                : (_parsed.priority == 2 ? ArcColors.amber : ArcColors.sky),
-                          ),
-                        if (_mode != QuickCaptureMode.note &&
-                            _parsed.recurrence != TaskRecurrence.none)
-                          _ParsedPill(
-                            icon: Icons.repeat_rounded,
-                            label: _parsed.recurrence.name,
-                            color: ArcColors.emerald,
-                          ),
-                        if (_parsed.isHighlight && _mode == QuickCaptureMode.task)
-                          const _ParsedPill(
-                            icon: Icons.star_rounded,
-                            label: 'Highlight',
-                            color: ArcColors.amber,
-                          ),
-                        _ParsedPill(
-                          icon: _parsed.projectLearnedFromHistory
-                              ? Icons.auto_awesome_rounded
-                              : Icons.circle,
-                          label: '#${state.projectLabel(_parsed.project)}',
-                          color: state.projectColor(_parsed.project),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          tooltip: 'Close',
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          visualDensity: VisualDensity.compact,
                         ),
                       ],
                     ),
-                  ),
-                  if (_mode != QuickCaptureMode.event) ...[
                     const SizedBox(height: 10),
-                    VoiceNotesBar(
-                      voiceNotes: _voiceNotes,
-                      compact: true,
-                      onChanged: (list) => setState(() => _voiceNotes = list),
-                    ),
-                  ],
-                  if (allAttachments.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    AttachmentChips(
-                      attachments: allAttachments,
-                      onRemove: (id) => setState(
-                        () => _extraAttachments.removeWhere((a) => a.id == id),
+                    TextField(
+                      controller: _controller,
+                      autofocus: true,
+                      textInputAction: _mode == QuickCaptureMode.note
+                          ? TextInputAction.next
+                          : TextInputAction.done,
+                      onSubmitted: (_) {
+                        if (_mode != QuickCaptureMode.note) _submit();
+                      },
+                      style: theme.textTheme.titleMedium?.copyWith(fontSize: 16.5),
+                      decoration: InputDecoration(
+                        hintText: switch (_mode) {
+                          QuickCaptureMode.task => 'Add a task...',
+                          QuickCaptureMode.note => 'Note title...',
+                          QuickCaptureMode.event => 'Add an event...',
+                        },
+                        hintStyle: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w400,
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.36),
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        contentPadding: EdgeInsets.zero,
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 14),
-                  const Divider(),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              if (_mode == QuickCaptureMode.event)
-                                _QuickTokenChip(
-                                    label: '@Room', onTap: () => _appendToken('@Classroom 3')),
-                              if (_mode != QuickCaptureMode.note) ...[
-                                _QuickTokenChip(label: 'today', onTap: () => _appendToken('today')),
-                                _QuickTokenChip(
-                                    label: 'tomorrow', onTap: () => _appendToken('tomorrow')),
-                                _QuickTokenChip(label: 'daily', onTap: () => _appendToken('daily')),
-                              ],
-                              if (_mode == QuickCaptureMode.task) ...[
-                                _QuickTokenChip(label: 'P1', onTap: () => _appendToken('p1')),
-                                _QuickTokenChip(label: 'P2', onTap: () => _appendToken('p2')),
-                                _QuickTokenChip(
-                                    label: '★ Highlight', onTap: () => _appendToken('!')),
-                              ],
-                              for (final proj in state.projects)
-                                _QuickTokenChip(
-                                  label: '#${proj.name}',
-                                  onTap: () => _appendToken('#${proj.id}'),
-                                ),
-                            ],
-                          ),
+                    if (_mode == QuickCaptureMode.note) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _noteBodyCtrl,
+                        minLines: 2,
+                        maxLines: 5,
+                        style: theme.textTheme.bodyMedium,
+                        decoration: const InputDecoration(
+                          hintText: 'Write your note...',
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      FilledButton.icon(
-                        onPressed: (_controller.text.trim().isEmpty &&
-                                _noteBodyCtrl.text.trim().isEmpty &&
-                                _voiceNotes.isEmpty)
-                            ? null
-                            : _submit,
-                        icon: const Icon(Icons.arrow_upward_rounded, size: 17),
-                        label: Text(switch (_mode) {
-                          QuickCaptureMode.event => 'Save Event',
-                          QuickCaptureMode.note => 'Save Note',
-                          QuickCaptureMode.task => 'Add',
-                        }),
+                    ],
+                    const SizedBox(height: 10),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOutCubic,
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          if (_mode == QuickCaptureMode.task &&
+                              _parsed.dueDate == null &&
+                              _parsed.dueTimeMinutes == null &&
+                              _parsed.recurrence == TaskRecurrence.none)
+                            _ParsedPill(
+                              icon: Icons.inbox_rounded,
+                              label: 'Inbox',
+                              color: primary,
+                            ),
+                          if (_mode != QuickCaptureMode.note && _parsed.dueDate != null)
+                            _ParsedPill(
+                              icon: Icons.calendar_today_rounded,
+                              label: _formatDate(_parsed.dueDate!),
+                              color: primary,
+                            ),
+                          if (_mode != QuickCaptureMode.note && _parsed.dueTimeMinutes != null)
+                            _ParsedPill(
+                              icon: Icons.schedule_rounded,
+                              label: _parsed.endTimeMinutes != null
+                                  ? '${_formatMinutes(_parsed.dueTimeMinutes!)} – ${_formatMinutes(_parsed.endTimeMinutes!)}'
+                                  : _formatMinutes(_parsed.dueTimeMinutes!),
+                              color: primary,
+                            ),
+                          if (_parsed.location.isNotEmpty)
+                            _ParsedPill(
+                              icon: Icons.place_outlined,
+                              label: _parsed.location,
+                              color: primary,
+                            ),
+                          if (_mode == QuickCaptureMode.task && _parsed.priority < 4)
+                            _ParsedPill(
+                              icon: Icons.flag_rounded,
+                              label: 'P${_parsed.priority}',
+                              color: _parsed.priority == 1 ? ArcColors.coral : primary,
+                            ),
+                          if (_mode != QuickCaptureMode.note &&
+                              _parsed.recurrence != TaskRecurrence.none)
+                            _ParsedPill(
+                              icon: Icons.repeat_rounded,
+                              label: _parsed.recurrence.name,
+                              color: primary,
+                            ),
+                          if (_parsed.isHighlight && _mode == QuickCaptureMode.task)
+                            _ParsedPill(
+                              icon: Icons.star_rounded,
+                              label: 'Highlight',
+                              color: primary,
+                            ),
+                          _ParsedPill(
+                            icon: _parsed.projectLearnedFromHistory
+                                ? Icons.auto_awesome_rounded
+                                : Icons.tag_rounded,
+                            label: '#${state.projectLabel(_parsed.project)}',
+                            color: muted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_mode != QuickCaptureMode.event) ...[
+                      const SizedBox(height: 10),
+                      VoiceNotesBar(
+                        voiceNotes: _voiceNotes,
+                        compact: true,
+                        onChanged: (list) => setState(() => _voiceNotes = list),
                       ),
                     ],
-                  ),
-                ],
+                    if (allAttachments.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      AttachmentChips(
+                        attachments: allAttachments,
+                        onRemove: (id) => setState(
+                          () => _extraAttachments.removeWhere((a) => a.id == id),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    const Divider(),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          if (_mode == QuickCaptureMode.event)
+                            _QuickTokenChip(
+                                label: '@Location', onTap: () => _appendToken('@Location')),
+                          if (_mode != QuickCaptureMode.note) ...[
+                            _QuickTokenChip(label: 'today', onTap: () => _appendToken('today')),
+                            _QuickTokenChip(
+                                label: 'tomorrow', onTap: () => _appendToken('tomorrow')),
+                            _QuickTokenChip(label: 'daily', onTap: () => _appendToken('daily')),
+                          ],
+                          if (_mode == QuickCaptureMode.task) ...[
+                            _QuickTokenChip(label: 'P1', onTap: () => _appendToken('p1')),
+                            _QuickTokenChip(label: 'P2', onTap: () => _appendToken('p2')),
+                          ],
+                          for (final proj in state.projects)
+                            _QuickTokenChip(
+                              label: '#${proj.name}',
+                              onTap: () => _appendToken('#${proj.id}'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: _attachUrlPrompt,
+                          tooltip: 'Attach Web Link / URL',
+                          icon: const Icon(Icons.link_rounded, size: 19),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        IconButton(
+                          onPressed: _attachFilePrompt,
+                          tooltip: 'Upload File (PDF / Doc / Image)',
+                          icon: const Icon(Icons.attach_file_rounded, size: 19),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        const Spacer(),
+                        FilledButton.icon(
+                          onPressed: (_controller.text.trim().isEmpty &&
+                                  _noteBodyCtrl.text.trim().isEmpty &&
+                                  _voiceNotes.isEmpty)
+                              ? null
+                              : _submit,
+                          icon: const Icon(Icons.arrow_upward_rounded, size: 17),
+                          label: Text(switch (_mode) {
+                            QuickCaptureMode.event => 'Save Event',
+                            QuickCaptureMode.note => 'Save Note',
+                            QuickCaptureMode.task => 'Add',
+                          }),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -490,6 +517,7 @@ class _ModeTogglePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(9),
@@ -497,11 +525,11 @@ class _ModeTogglePill extends StatelessWidget {
         duration: const Duration(milliseconds: 130),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? ArcColors.brandSky.withValues(alpha: 0.16) : Colors.transparent,
+          color: selected ? primary.withValues(alpha: 0.14) : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
           border: Border.all(
             color: selected
-                ? ArcColors.brandSky.withValues(alpha: 0.65)
+                ? primary.withValues(alpha: 0.65)
                 : theme.colorScheme.outline,
           ),
         ),
@@ -511,7 +539,7 @@ class _ModeTogglePill extends StatelessWidget {
             Icon(
               icon,
               size: 14,
-              color: selected ? ArcColors.brandSky : theme.colorScheme.onSurface,
+              color: selected ? primary : theme.colorScheme.onSurface,
             ),
             const SizedBox(width: 5),
             Text(
@@ -519,7 +547,7 @@ class _ModeTogglePill extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? ArcColors.brandSky : theme.colorScheme.onSurface,
+                color: selected ? primary : theme.colorScheme.onSurface,
               ),
             ),
           ],

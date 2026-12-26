@@ -160,45 +160,54 @@ class VaultCrypto {
   }
 
   /// Attempts to unlock the vault using either the Master Passphrase or the Recovery Key.
+  /// Handles whitespace normalization and legacy iteration fallback (30000 / 120000).
   /// Returns null if invalid.
   static Future<SecretKey?> unlockVault(VaultConfig config, String inputSecret) async {
-    // 1. Try Master Passphrase
-    try {
-      final salt = base64Decode(config.passphraseSaltB64);
-      final wrapKey = await _deriveWrappingKey(
-        inputSecret,
-        salt,
-        iterations: config.kdfIterations,
-      );
-      final box = SecretBox(
-        base64Decode(config.passphraseWrappedKeyB64),
-        nonce: base64Decode(config.passphraseNonceB64),
-        mac: Mac(base64Decode(config.passphraseMacB64)),
-      );
-      final rawKey = await _cipher.decrypt(box, secretKey: wrapKey);
-      return SecretKey(rawKey);
-    } catch (_) {
-      // Fall through to Recovery Key check
-    }
+    final cleanInput = inputSecret.trim();
+    if (cleanInput.isEmpty) return null;
+    final cleanRecovery = cleanInput.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+    final iterationCandidates = <int>[
+      config.kdfIterations,
+      if (config.kdfIterations != 30000) 30000,
+      if (config.kdfIterations != defaultIterations) defaultIterations,
+    ];
 
-    // 2. Try Recovery Key (case-insensitive)
-    try {
-      final salt = base64Decode(config.recoverySaltB64);
-      final wrapKey = await _deriveWrappingKey(
-        inputSecret.trim().toUpperCase(),
-        salt,
-        iterations: config.kdfIterations,
-      );
-      final box = SecretBox(
-        base64Decode(config.recoveryWrappedKeyB64),
-        nonce: base64Decode(config.recoveryNonceB64),
-        mac: Mac(base64Decode(config.recoveryMacB64)),
-      );
-      final rawKey = await _cipher.decrypt(box, secretKey: wrapKey);
-      return SecretKey(rawKey);
-    } catch (_) {
-      return null;
+    for (final iters in iterationCandidates) {
+      // 1. Try Master Passphrase
+      try {
+        final salt = base64Decode(config.passphraseSaltB64);
+        final wrapKey = await _deriveWrappingKey(
+          cleanInput,
+          salt,
+          iterations: iters,
+        );
+        final box = SecretBox(
+          base64Decode(config.passphraseWrappedKeyB64),
+          nonce: base64Decode(config.passphraseNonceB64),
+          mac: Mac(base64Decode(config.passphraseMacB64)),
+        );
+        final rawKey = await _cipher.decrypt(box, secretKey: wrapKey);
+        return SecretKey(rawKey);
+      } catch (_) {}
+
+      // 2. Try Recovery Key (case-insensitive, whitespace-stripped)
+      try {
+        final salt = base64Decode(config.recoverySaltB64);
+        final wrapKey = await _deriveWrappingKey(
+          cleanRecovery,
+          salt,
+          iterations: iters,
+        );
+        final box = SecretBox(
+          base64Decode(config.recoveryWrappedKeyB64),
+          nonce: base64Decode(config.recoveryNonceB64),
+          mac: Mac(base64Decode(config.recoveryMacB64)),
+        );
+        final rawKey = await _cipher.decrypt(box, secretKey: wrapKey);
+        return SecretKey(rawKey);
+      } catch (_) {}
     }
+    return null;
   }
 
   static Future<EncryptedPayload> encryptText(String plaintext, SecretKey vaultKey) async {

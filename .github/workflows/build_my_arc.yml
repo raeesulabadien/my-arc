@@ -94,8 +94,11 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - name: Build Linux release (OAuth-unconfigured CI artifact; no secret embedded)
-        run: flutter build linux --release
+      - name: Build Linux release with Desktop Google OAuth
+        env:
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: flutter build linux --release "--dart-define=GOOGLE_DESKTOP_CLIENT_ID=$GOOGLE_DESKTOP_CLIENT_ID" "--dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=$GOOGLE_DESKTOP_CLIENT_SECRET"
       - name: Package Fedora Linux RPM & Tarball
         shell: bash
         run: |
@@ -104,11 +107,11 @@ jobs:
           bash linux/packaging/build_rpm.sh
       - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Fedora-Linux-RPM-OAuth-Unconfigured
+          name: My-Arc-Fedora-Linux-RPM
           path: build/linux_packages/My-Arc-Fedora-x86_64.rpm
       - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Linux-Portable-Tarball-OAuth-Unconfigured
+          name: My-Arc-Linux-Portable-Tarball
           path: build/linux_packages/My-Arc-Linux-x64.tar.gz
 
   build_windows:
@@ -133,9 +136,12 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - name: Build Windows release (OAuth-unconfigured CI artifact; no secret embedded)
+      - name: Build Windows release with Desktop Google OAuth
         shell: pwsh
-        run: flutter build windows --release
+        env:
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: flutter build windows --release "--dart-define=GOOGLE_DESKTOP_CLIENT_ID=$env:GOOGLE_DESKTOP_CLIENT_ID" "--dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=$env:GOOGLE_DESKTOP_CLIENT_SECRET"
       - name: Compile Windows Installer with Inno Setup
         shell: pwsh
         run: |
@@ -145,9 +151,9 @@ jobs:
           & $iscc "windows\packaging\my_arc_installer.iss"
       - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Windows-Setup-Installer-OAuth-Unconfigured
+          name: My-Arc-Windows-Setup-Installer
           path: build/windows_installer/My-Arc-Windows-Setup.exe
       - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Windows-Portable-OAuth-Unconfigured
+          name: My-Arc-Windows-Portable
           path: build/windows/x64/runner/Release/

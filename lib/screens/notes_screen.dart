@@ -63,32 +63,11 @@ class _NotesScreenState extends State<NotesScreen> {
     super.dispose();
   }
 
-  Future<void> _quickClipUrl(BuildContext context) async {
-    final att = await FileUploadService.promptForUrl(context);
-    if (att == null || !context.mounted) return;
-    final meta = FileUploadService.parseWebUrl(att.uri);
-    await showNoteEditorSheet(
-      context,
-      initialSourceUrl: meta.cleanUrl.isNotEmpty ? meta.cleanUrl : att.uri,
-      initialSourceTitle: att.label.isNotEmpty ? att.label : meta.suggestedTitle,
-    );
-  }
-
-  Future<void> _quickAttachDoc(BuildContext context) async {
-    final picked = await FileUploadService.pickFile(context: context);
-    if (picked == null || !context.mounted) return;
-    await showNoteEditorSheet(
-      context,
-      initialAttachments: [picked],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
     final query = _searchCtrl.text.trim();
-    final tags = state.allNoteTags;
 
     final baseList = _filter == _NotesFilter.archived
         ? state.archivedNotes
@@ -114,23 +93,16 @@ class _NotesScreenState extends State<NotesScreen> {
     return ArcPageScroll(
       maxWidth: 960,
       children: [
-        // 1. Header (omit duplicate New Note button on Phone where the FAB is the single primary add action)
+        // 1. Clean Apple Notes / Google Keep Header
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('THOUGHT CATCHER & CLIPS', style: theme.textTheme.labelMedium),
-                  const SizedBox(height: 4),
-                  Text('Notes', style: theme.textTheme.headlineMedium),
-                ],
-              ),
+              child: Text('Notes', style: theme.textTheme.headlineMedium),
             ),
             IconButton.outlined(
               onPressed: () => setState(() => _gridMode = !_gridMode),
-              tooltip: _gridMode ? 'Switch to List view' : 'Switch to Masonry Grid',
+              tooltip: _gridMode ? 'Switch to List view' : 'Switch to Grid',
               style: IconButton.styleFrom(
                 side: BorderSide(color: theme.colorScheme.outline),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
@@ -146,102 +118,33 @@ class _NotesScreenState extends State<NotesScreen> {
                 onPressed: () => showNoteEditorSheet(context),
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('New Note'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: ArcColors.brandAzure,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                ),
               ),
             ],
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
 
-        // 2. Google Keep / Readwise Quick Catcher Bar
-        InkWell(
-          onTap: () => showNoteEditorSheet(context),
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.colorScheme.outline),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.lightbulb_outline_rounded,
-                    size: 20, color: ArcColors.amber),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Catch a thought, quote, checklist, or web clip...',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.textTheme.bodySmall?.color,
-                    ),
-                  ),
-                ),
-                Tooltip(
-                  message: 'New Checklist',
-                  child: IconButton(
-                    onPressed: () => showNoteEditorSheet(context, startAsChecklist: true),
-                    icon: const Icon(Icons.checklist_rounded, size: 20),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-                Tooltip(
-                  message: 'Clip Web URL (Readwise style)',
-                  child: IconButton(
-                    onPressed: () => _quickClipUrl(context),
-                    icon: const Icon(Icons.add_link_rounded,
-                        size: 20, color: ArcColors.brandSky),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-                Tooltip(
-                  message: 'Attach Document / PDF / Image',
-                  child: IconButton(
-                    onPressed: () => _quickAttachDoc(context),
-                    icon: const Icon(Icons.attach_file_rounded, size: 19),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ],
+        // 2. Clean Search Bar
+        SizedBox(
+          height: 42,
+          child: TextField(
+            controller: _searchCtrl,
+            onChanged: (_) => setState(() {}),
+            style: theme.textTheme.bodyMedium,
+            decoration: InputDecoration(
+              hintText: 'Search notes...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              suffixIcon: query.isNotEmpty
+                  ? IconButton(
+                      onPressed: () => setState(() => _searchCtrl.clear()),
+                      icon: const Icon(Icons.clear_rounded, size: 16),
+                    )
+                  : null,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
             ),
           ),
         ),
-        const SizedBox(height: 14),
-
-        // 3. Inline Search & Filter Pills
-        Row(
-          children: [
-            Expanded(
-              child: SizedBox(
-                height: 40,
-                child: TextField(
-                  controller: _searchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  style: theme.textTheme.bodyMedium,
-                  decoration: InputDecoration(
-                    hintText: 'Filter notes, highlights, domains, or #tags...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                    suffixIcon: query.isNotEmpty
-                        ? IconButton(
-                            onPressed: () => setState(() => _searchCtrl.clear()),
-                            icon: const Icon(Icons.clear_rounded, size: 16),
-                          )
-                        : null,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -265,29 +168,6 @@ class _NotesScreenState extends State<NotesScreen> {
                 }),
               ),
               _NoteFilterPill(
-                label: 'Web Clips',
-                icon: Icons.bookmarks_outlined,
-                selected: _filter == _NotesFilter.clips,
-                onTap: () => setState(() {
-                  _filter = _NotesFilter.clips;
-                  _selectedTag = null;
-                }),
-              ),
-              ...tags.map(
-                (tag) => _NoteFilterPill(
-                  label: '#$tag',
-                  selected: _selectedTag == tag,
-                  onTap: () => setState(() {
-                    if (_selectedTag == tag) {
-                      _selectedTag = null;
-                    } else {
-                      _filter = _NotesFilter.all;
-                      _selectedTag = tag;
-                    }
-                  }),
-                ),
-              ),
-              _NoteFilterPill(
                 label: 'Archived',
                 icon: Icons.archive_outlined,
                 selected: _filter == _NotesFilter.archived,
@@ -299,9 +179,9 @@ class _NotesScreenState extends State<NotesScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
 
-        // 4. Notes Display (Pinned + Others in Masonry Waterfall or Single List)
+        // 3. Notes Display (Pinned + Others)
         if (filtered.isEmpty)
           ArcSectionCard(
             padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),
@@ -309,24 +189,22 @@ class _NotesScreenState extends State<NotesScreen> {
               child: Column(
                 children: [
                   Icon(
-                    _filter == _NotesFilter.clips
-                        ? Icons.bookmarks_outlined
-                        : Icons.sticky_note_2_outlined,
+                    Icons.sticky_note_2_outlined,
                     size: 32,
-                    color: ArcColors.brandSky.withValues(alpha: 0.8),
+                    color: theme.colorScheme.primary.withValues(alpha: 0.8),
                   ),
                   const SizedBox(height: 12),
                   Text(
                     _filter == _NotesFilter.archived
                         ? 'No archived notes'
-                        : (_filter == _NotesFilter.clips
-                            ? 'No web clips saved yet'
-                            : 'Your thought catcher is clear'),
+                        : (_filter == _NotesFilter.pinned
+                            ? 'No pinned notes'
+                            : 'No notes yet'),
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Capture rich Markdown notes, interactive checklists, Readwise quotes, voice memos, or PDFs.',
+                    'Write quick thoughts, ideas, or simple checklists in plain text.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall,
                   ),
@@ -660,18 +538,9 @@ class _RichNoteCard extends StatelessWidget {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: state.projectColor(note.project),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
                   Flexible(
                     child: Text(
-                      '${state.projectLabel(note.project)} • $dateStr',
+                      '#${state.projectLabel(note.project)} • $dateStr',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
@@ -1142,18 +1011,7 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
             icon: Icon(
               _isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
               size: 20,
-              color: _isPinned ? ArcColors.amber : null,
-            ),
-          ),
-          IconButton(
-            onPressed: () => setState(() => _previewMode = !_previewMode),
-            tooltip: _previewMode ? 'Edit Markdown' : 'Preview',
-            icon: Icon(
-              _previewMode
-                  ? Icons.edit_outlined
-                  : Icons.visibility_outlined,
-              size: 20,
-              color: _previewMode ? ArcColors.brandSky : null,
+              color: _isPinned ? theme.colorScheme.primary : null,
             ),
           ),
           if (widget.existing != null)
@@ -1294,56 +1152,21 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      if (_previewMode)
-                        Container(
-                          width: double.infinity,
-                          constraints: const BoxConstraints(minHeight: 240),
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: _bodyCtrl.text.trim().isEmpty
-                              ? Text(
-                                  'Nothing written yet — tap Edit to write.',
-                                  style: theme.textTheme.bodySmall,
-                                )
-                              : RichMarkdownBlockView(
-                                  markdown: _bodyCtrl.text,
-                                  accent: accent,
-                                  onToggleChecklist: (lineIdx) {
-                                    final lines = _bodyCtrl.text.split('\n');
-                                    if (lineIdx < 0 || lineIdx >= lines.length) {
-                                      return;
-                                    }
-                                    final t = lines[lineIdx].trimLeft();
-                                    if (t.startsWith('- [ ]')) {
-                                      lines[lineIdx] = lines[lineIdx]
-                                          .replaceFirst('- [ ]', '- [x]');
-                                    } else if (t.startsWith('- [x]') ||
-                                        t.startsWith('- [X]')) {
-                                      lines[lineIdx] = lines[lineIdx]
-                                          .replaceFirst(
-                                              RegExp(r'- \[[xX]\]'), '- [ ]');
-                                    }
-                                    setState(() =>
-                                        _bodyCtrl.text = lines.join('\n'));
-                                  },
-                                ),
-                        )
-                      else
-                        TextField(
-                          controller: _bodyCtrl,
-                          minLines: 12,
-                          maxLines: null,
-                          style: theme.textTheme.bodyLarge
-                              ?.copyWith(fontSize: 16, height: 1.58),
-                          decoration: const InputDecoration(
-                            hintText:
-                                'Start writing... Use # Heading, - [ ] checklist, > quote, or **bold**',
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            filled: false,
-                            contentPadding: EdgeInsets.zero,
-                          ),
+                      TextField(
+                        controller: _bodyCtrl,
+                        minLines: 12,
+                        maxLines: null,
+                        style: theme.textTheme.bodyLarge
+                            ?.copyWith(fontSize: 16, height: 1.58),
+                        decoration: const InputDecoration(
+                          hintText: 'Write your note...',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          contentPadding: EdgeInsets.zero,
                         ),
+                      ),
                       if (_voiceNotes.isNotEmpty) ...[
                         const SizedBox(height: 16),
                         VoiceNotesBar(

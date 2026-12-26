@@ -155,8 +155,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       showNoteEditorSheet(context);
       return;
     }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final defaultDate = switch (state.destination) {
+      AppDestination.today => today,
+      AppDestination.calendar => today,
+      _ => null, // Tasks > Inbox defaults to Inbox (unscheduled)
+    };
     showQuickAddSheet(
       context,
+      defaultDate: defaultDate,
       startAsEvent: state.destination == AppDestination.calendar,
       defaultProject: state.destination == AppDestination.tasks &&
               state.tasksHubScope == TasksHubScope.projects
@@ -340,7 +348,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       Expanded(
                         child: IndexedStack(
                           index: effectiveDest.index,
-                          children: _screens,
+                          children: _screens
+                              .asMap()
+                              .entries
+                              .map(
+                                (e) => TickerMode(
+                                  enabled: e.key == effectiveDest.index,
+                                  child: e.value,
+                                ),
+                              )
+                              .toList(),
                         ),
                       ),
                     ],
@@ -349,7 +366,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     top: false,
                     child: IndexedStack(
                       index: effectiveDest.index,
-                      children: _screens,
+                      children: _screens
+                          .asMap()
+                          .entries
+                          .map(
+                            (e) => TickerMode(
+                              enabled: e.key == effectiveDest.index,
+                              child: e.value,
+                            ),
+                          )
+                          .toList(),
                     ),
                   ),
             floatingActionButton: showPhoneFab
@@ -364,8 +390,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       tooltip: effectiveDest == AppDestination.notes
                           ? 'New Note'
                           : 'Quick Add (Ctrl+K)',
-                      backgroundColor: ArcColors.brandAzure,
-                      foregroundColor: Colors.white,
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: theme.colorScheme.onPrimary,
                       elevation: 3,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -395,35 +421,35 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         ];
                         state.selectPrimaryDestination(phoneTargets[i]);
                       },
-                      destinations: const [
+                      destinations: [
                         NavigationDestination(
-                          icon: Icon(Icons.today_outlined, size: 22),
+                          icon: const Icon(Icons.today_outlined, size: 22),
                           selectedIcon: Icon(Icons.today_rounded,
-                              size: 22, color: ArcColors.brandSky),
+                              size: 22, color: theme.colorScheme.primary),
                           label: 'Today',
                         ),
                         NavigationDestination(
-                          icon: Icon(Icons.inbox_outlined, size: 22),
+                          icon: const Icon(Icons.inbox_outlined, size: 22),
                           selectedIcon: Icon(Icons.inbox_rounded,
-                              size: 22, color: ArcColors.brandSky),
+                              size: 22, color: theme.colorScheme.primary),
                           label: 'Tasks',
                         ),
                         NavigationDestination(
-                          icon: Icon(Icons.calendar_month_outlined, size: 22),
+                          icon: const Icon(Icons.calendar_month_outlined, size: 22),
                           selectedIcon: Icon(Icons.calendar_month_rounded,
-                              size: 22, color: ArcColors.brandSky),
+                              size: 22, color: theme.colorScheme.primary),
                           label: 'Calendar',
                         ),
                         NavigationDestination(
-                          icon: Icon(Icons.sticky_note_2_outlined, size: 22),
+                          icon: const Icon(Icons.sticky_note_2_outlined, size: 22),
                           selectedIcon: Icon(Icons.sticky_note_2_rounded,
-                              size: 22, color: ArcColors.brandSky),
+                              size: 22, color: theme.colorScheme.primary),
                           label: 'Notes',
                         ),
                         NavigationDestination(
-                          icon: Icon(Icons.grid_view_outlined, size: 22),
+                          icon: const Icon(Icons.grid_view_outlined, size: 22),
                           selectedIcon: Icon(Icons.grid_view_rounded,
-                              size: 22, color: ArcColors.brandSky),
+                              size: 22, color: theme.colorScheme.primary),
                           label: 'More',
                         ),
                       ],
@@ -461,7 +487,7 @@ class _DesktopSidebar extends StatelessWidget {
 
     return Container(
       width: 248,
-      color: theme.colorScheme.surface,
+      color: theme.colorScheme.surfaceContainerLow,
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -504,18 +530,18 @@ class _DesktopSidebar extends StatelessWidget {
               child: FilledButton(
                 onPressed: onQuickAdd,
                 style: FilledButton.styleFrom(
-                  backgroundColor: ArcColors.brandAzure,
-                  foregroundColor: Colors.white,
+                  backgroundColor: theme.colorScheme.primary,
+                  foregroundColor: theme.colorScheme.onPrimary,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(11)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.add_rounded, size: 18),
-                    SizedBox(width: 7),
-                    Expanded(
+                    const Icon(Icons.add_rounded, size: 18),
+                    const SizedBox(width: 7),
+                    const Expanded(
                       child: Text(
                         'Quick Add',
                         maxLines: 1,
@@ -525,7 +551,10 @@ class _DesktopSidebar extends StatelessWidget {
                       ),
                     ),
                     Text('Ctrl+K',
-                        style: TextStyle(fontSize: 11, color: Colors.white70)),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: theme.colorScheme.onPrimary.withValues(alpha: 0.72),
+                        )),
                   ],
                 ),
               ),
@@ -580,7 +609,7 @@ class _DesktopSidebar extends StatelessWidget {
                   _SidebarItem(
                     icon: Icons.today_rounded,
                     label: 'Today',
-                    accent: ArcColors.brandSky,
+                    accent: theme.colorScheme.primary,
                     selected: effectiveDest == AppDestination.today,
                     badge: state.overdueTasks.isNotEmpty
                         ? '${state.overdueTasks.length}'
@@ -592,11 +621,11 @@ class _DesktopSidebar extends StatelessWidget {
                   _SidebarItem(
                     icon: Icons.inbox_rounded,
                     label: 'Tasks',
-                    accent: ArcColors.brandSky,
+                    accent: theme.colorScheme.primary,
                     selected: effectiveDest == AppDestination.tasks &&
                         selectedProj == null,
                     badge: inboxCount > 0 ? '$inboxCount' : null,
-                    badgeColor: ArcColors.brandSky,
+                    badgeColor: theme.colorScheme.primary,
                     onTap: () {
                       if (state.tasksHubScope == TasksHubScope.projects &&
                           state.selectedProjectFilter != null) {
@@ -609,7 +638,7 @@ class _DesktopSidebar extends StatelessWidget {
                   _SidebarItem(
                     icon: Icons.calendar_month_rounded,
                     label: 'Calendar',
-                    accent: ArcColors.brandSky,
+                    accent: theme.colorScheme.primary,
                     selected: effectiveDest == AppDestination.calendar,
                     onTap: () =>
                         state.selectPrimaryDestination(AppDestination.calendar),
@@ -617,10 +646,10 @@ class _DesktopSidebar extends StatelessWidget {
                   _SidebarItem(
                     icon: Icons.sticky_note_2_rounded,
                     label: 'Notes',
-                    accent: ArcColors.emerald,
+                    accent: theme.colorScheme.primary,
                     selected: effectiveDest == AppDestination.notes,
                     badge: notesCount > 0 ? '$notesCount' : null,
-                    badgeColor: ArcColors.emerald,
+                    badgeColor: theme.colorScheme.primary,
                     onTap: () =>
                         state.selectPrimaryDestination(AppDestination.notes),
                   ),
@@ -635,7 +664,7 @@ class _DesktopSidebar extends StatelessWidget {
                   _SidebarItem(
                     icon: Icons.auto_graph_rounded,
                     label: 'Habits & Deen',
-                    accent: ArcColors.emerald,
+                    accent: theme.colorScheme.primary,
                     selected: effectiveDest == AppDestination.habits,
                     onTap: () =>
                         state.selectPrimaryDestination(AppDestination.habits),
@@ -645,12 +674,12 @@ class _DesktopSidebar extends StatelessWidget {
                     builder: (ctx, tick, child) => _SidebarItem(
                       icon: Icons.timer_rounded,
                       label: 'Focus',
-                      accent: ArcColors.amber,
+                      accent: theme.colorScheme.primary,
                       selected: effectiveDest == AppDestination.focus,
                       badge: state.isFocusRunning
                           ? '${state.focusRemaining.inMinutes}:${(state.focusRemaining.inSeconds % 60).toString().padLeft(2, '0')}'
                           : null,
-                      badgeColor: ArcColors.amber,
+                      badgeColor: theme.colorScheme.primary,
                       onTap: () =>
                           state.selectPrimaryDestination(AppDestination.focus),
                     ),
@@ -658,7 +687,7 @@ class _DesktopSidebar extends StatelessWidget {
                   _SidebarItem(
                     icon: Icons.lock_outline_rounded,
                     label: 'Journal',
-                    accent: ArcColors.violet,
+                    accent: theme.colorScheme.primary,
                     selected: effectiveDest == AppDestination.journal,
                     onTap: () =>
                         state.selectPrimaryDestination(AppDestination.journal),
@@ -710,19 +739,19 @@ class _DesktopSidebar extends StatelessWidget {
                               horizontal: 10, vertical: 5.5),
                           decoration: BoxDecoration(
                             color: isSel
-                                ? proj.color.withValues(alpha: 0.14)
+                                ? theme.colorScheme.primary.withValues(alpha: 0.14)
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(9),
                           ),
                           child: Row(
                             children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: proj.color,
-                                  shape: BoxShape.circle,
-                                ),
+                              Icon(
+                                Icons.tag_rounded,
+                                size: 14,
+                                color: isSel
+                                    ? theme.colorScheme.primary
+                                    : theme.textTheme.bodySmall?.color
+                                        ?.withValues(alpha: 0.7),
                               ),
                               const SizedBox(width: 11),
                               Expanded(
@@ -854,7 +883,7 @@ class _SidebarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bColor = badgeColor ?? ArcColors.brandSky;
+    final bColor = badgeColor ?? theme.colorScheme.primary;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: InkWell(
@@ -865,7 +894,7 @@ class _SidebarItem extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: selected
-                ? ArcColors.brandSky.withValues(
+                ? theme.colorScheme.primary.withValues(
                     alpha: theme.brightness == Brightness.dark ? 0.14 : 0.12)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(10),

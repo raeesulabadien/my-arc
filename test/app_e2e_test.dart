@@ -60,24 +60,23 @@ void main() {
       (tester) async {
     final state = await pumpMyArc(tester, size: const Size(1280, 800));
 
-    // 1. Today shows tasks & compact schedule above the fold
+    // 1. Today shows clean intro task & sample event above the fold
     expect(find.text('TODAY'), findsOneWidget);
-    expect(find.text('PDC Class'), findsOneWidget);
+    expect(find.textContaining('Sample Event'), findsOneWidget);
 
-    // Quick Add without date defaults sensibly to Inbox
+    // Quick Add from Today defaults sensibly to Today!
     await tester.tap(find.byTooltip('Quick Add (Ctrl+K)'));
     await tester.pumpAndSettle();
-    expect(find.text('Inbox'), findsWidgets);
-    await tester.enterText(find.byType(TextField), 'Draft Q3 roadmap #work');
+    await tester.enterText(find.byType(TextField), 'Review sprint plan #work');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
     expect(
-      state.inboxTasks.any((t) => t.title == 'Draft Q3 roadmap'),
+      state.todayDueTasks.any((t) => t.title == 'Review sprint plan'),
       isTrue,
     );
 
-    // Quick Add with date + priority lands in Upcoming
+    // Quick Add with explicit tomorrow + priority lands in Upcoming
     await tester.tap(find.byTooltip('Quick Add (Ctrl+K)'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -94,44 +93,53 @@ void main() {
     );
 
     // Complete & Undo a task on Today
-    await tester.tap(find.bySemanticsLabel('Complete Read 15 pages of current book'));
+    await tester.tap(find.bySemanticsLabel('Complete Review sprint plan'));
     await tester.pumpAndSettle();
     expect(
-      state.todayDueTasks.any((t) => t.title == 'Read 15 pages of current book'),
+      state.todayDueTasks.any((t) => t.title == 'Review sprint plan'),
       isFalse,
     );
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(
-      state.todayDueTasks.any((t) => t.title == 'Read 15 pages of current book'),
+      state.todayDueTasks.any((t) => t.title == 'Review sprint plan'),
       isTrue,
     );
 
     // Edit a task via detail sheet
-    await tester.tap(find.text('Review PDC lecture notes & slides'));
+    await tester.tap(find.text('Review sprint plan'));
     await tester.pumpAndSettle();
     expect(find.text('Start 5m Focus'), findsOneWidget);
     await tester.tap(find.text('Save Changes'));
     await tester.pumpAndSettle();
 
-    // 2. Tasks hub: Inbox -> Upcoming -> Projects -> Study Workspace
+    // 2. Tasks hub: Inbox -> Quick Add from Inbox defaults to Inbox -> Upcoming -> Projects -> Work Workspace
     await tester.tap(find.text('Tasks').first);
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Quick Add (Ctrl+K)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Inbox'), findsWidgets);
+    await tester.enterText(find.byType(TextField), 'Draft Q3 roadmap #work');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(state.inboxTasks.any((t) => t.title == 'Draft Q3 roadmap'), isTrue);
     expect(find.text('Draft Q3 roadmap'), findsOneWidget);
+
     await tester.tap(find.text('Upcoming'));
     await tester.pumpAndSettle();
     expect(find.text('Audit test task'), findsOneWidget);
     await tester.tap(find.text('Projects'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Study').last);
+    await tester.tap(find.text('Work').last);
     await tester.pumpAndSettle();
-    expect(find.text('Study Workspace'), findsOneWidget);
+    expect(find.text('Work Workspace'), findsOneWidget);
 
     // 3. Calendar: Side-by-side Month + Selected Day agenda above the fold, switch dates & views
     await tester.tap(find.text('Calendar').first);
     await tester.pumpAndSettle();
     expect(find.text('Month'), findsOneWidget);
-    expect(find.text('PDC Class'), findsOneWidget);
+    expect(find.textContaining('Sample Event'), findsOneWidget);
     // Switch to next day via Day view -> Next -> verify date changes -> back to Today
     await tester.tap(find.text('Day'));
     await tester.pumpAndSettle();
@@ -146,15 +154,15 @@ void main() {
     await tester.tap(find.text('Month'));
     await tester.pumpAndSettle();
 
-    // 4. Notes: Create, Save, and Reopen a note in full-screen editor
+    // 4. Notes: Create, Save, and Reopen a plain-text note in full-screen editor
     await tester.tap(find.text('Notes').first);
     await tester.pumpAndSettle();
-    expect(find.text('Ideas & Readwise Captures'), findsOneWidget);
+    expect(find.text('Welcome to Notes'), findsOneWidget);
     await tester.tap(find.text('New Note'));
     await tester.pumpAndSettle();
     final noteFields = find.byType(TextField);
     await tester.enterText(noteFields.at(0), 'Architecture Notes');
-    await tester.enterText(noteFields.at(1), '> Clarity beats clutter.');
+    await tester.enterText(noteFields.at(1), 'Clarity beats clutter.');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(
@@ -173,18 +181,17 @@ void main() {
     expect(find.text('Architecture Notes'), findsOneWidget);
     await tester.tap(find.text('Architecture Notes'));
     await tester.pumpAndSettle();
-    expect(find.text('> Clarity beats clutter.'), findsOneWidget);
+    expect(find.text('Clarity beats clutter.'), findsOneWidget);
     await tester.tap(find.byTooltip('Save & Back'));
     await tester.pumpAndSettle();
 
-    // 5. Habits & Deen via Desktop sidebar
+    // 5. Habits & Deen via Desktop sidebar (minimal single-tap habit logging)
     await tester.tap(find.text('Habits & Deen').first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('+ Rubah (¼)'));
+    expect(find.text('Daily Check-in'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Log Daily Check-in'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('+ Rubah (¼)'));
-    await tester.pumpAndSettle();
-    expect(state.habitAllTimeTotal('habit_quran'), 0.25);
+    expect(state.habitAllTimeTotal('intro_habit_checkin'), 1);
 
     // 6. Focus: selecting 25m Pomodoro does NOT auto-start; 5m finish offers Extend to 25m
     await tester.tap(find.text('Focus').first);
@@ -222,7 +229,7 @@ void main() {
     await tester.tap(find.byTooltip('Back to Entries'));
     await tester.pumpAndSettle();
 
-    // 8. Hierarchical Settings: Theme -> Light, General -> Battery Saving Mode
+    // 8. Hierarchical Settings: Theme -> Light + Teal accent, General -> Battery Saving Mode
     await tester.tap(find.text('Settings').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Theme'));
@@ -230,6 +237,9 @@ void main() {
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
     expect(state.themeMode, ThemeMode.light);
+    await tester.tap(find.text('Teal'));
+    await tester.pumpAndSettle();
+    expect(state.accentPreset, ArcAccentPreset.teal);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('General'));
@@ -281,6 +291,15 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Today preserves scroll position when navigating to Calendar and back
+    // (seed 3 extra tasks so Today has scrollable height)
+    final today = DateTime.now();
+    for (var i = 1; i <= 3; i++) {
+      await state.addTaskFromParsed(
+        NlpTaskParser.parse('Focus item $i #personal'),
+        defaultDueDate: DateTime(today.year, today.month, today.day),
+      );
+    }
+    await tester.pumpAndSettle();
     final todayList = find.byType(ListView).first;
     await tester.drag(todayList, const Offset(0, -140));
     await tester.pumpAndSettle();
@@ -303,32 +322,32 @@ void main() {
         .pixels;
     expect(restoredOffset, closeTo(scrolledOffset, 1.0));
 
-    // Today: open lower task details clear of FAB, close cleanly
-    await tester.tap(find.text('Review PDC lecture notes & slides'));
+    // Today: open task details clear of FAB, close cleanly
+    await tester.tap(find.text('Focus item 1'));
     await tester.pumpAndSettle();
     expect(find.text('Save Changes'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 
-    // Shortcut to Habits & Deen from Today + Back navigation returns cleanly
+    // Shortcut to Habits & Deen from Today + log Daily Check-in + Back returns cleanly
     await tester.ensureVisible(find.text('Open'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('Quran Recitation'), findsOneWidget);
-    await tester.ensureVisible(find.text('+ Rubah (¼)'));
+    expect(find.text('Daily Check-in'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Log Daily Check-in'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('+ Rubah (¼)'));
-    await tester.pumpAndSettle();
-    expect(state.habitAllTimeTotal('habit_quran'), 0.25);
+    expect(state.habitAllTimeTotal('intro_habit_checkin'), 1);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(state.destination, AppDestination.today);
 
-    // Tasks tab (Inbox, Upcoming, Projects)
+    // Tasks tab (Inbox has intro inbox task, Projects shows Study)
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Tasks')));
     await tester.pumpAndSettle();
-    expect(find.text('Inbox is clear'), findsOneWidget);
+    expect(find.textContaining('Inbox'), findsWidgets);
+    await tester.ensureVisible(find.text('Projects'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Projects'));
     await tester.pumpAndSettle();
     expect(find.text('Study'), findsOneWidget);

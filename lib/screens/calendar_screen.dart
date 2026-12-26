@@ -46,11 +46,28 @@ class _CalendarScreenState extends State<CalendarScreen> {
     return normalized.subtract(Duration(days: normalized.weekday - 1)); // Monday
   }
 
+  bool get _isViewingToday {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return switch (_viewMode) {
+      CalendarViewMode.month => _focusedMonth.year == today.year &&
+          _focusedMonth.month == today.month &&
+          _selectedDay == today,
+      CalendarViewMode.week || CalendarViewMode.day => _selectedDay == today,
+    };
+  }
+
   void _navigate(int delta) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     setState(() {
       switch (_viewMode) {
         case CalendarViewMode.month:
           _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + delta, 1);
+          _selectedDay = (_focusedMonth.year == today.year &&
+                  _focusedMonth.month == today.month)
+              ? today
+              : _focusedMonth;
           break;
         case CalendarViewMode.week:
           _selectedDay = _selectedDay.add(Duration(days: 7 * delta));
@@ -119,11 +136,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   icon: const Icon(Icons.chevron_left_rounded),
                   visualDensity: VisualDensity.compact,
                 ),
-                TextButton(
-                  onPressed: _goToday,
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  child: const Text('Today'),
-                ),
+                if (!_isViewingToday)
+                  TextButton(
+                    onPressed: _goToday,
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    child: const Text('Today'),
+                  ),
                 IconButton(
                   onPressed: () => _navigate(1),
                   tooltip: 'Next',
@@ -177,13 +195,25 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
+  bool _isPastEvent(DateTime day, int endTimeMinutes) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(day.year, day.month, day.day);
+    if (d.isBefore(today)) return true;
+    if (d.isAfter(today)) return false;
+    return endTimeMinutes <= (now.hour * 60 + now.minute);
+  }
+
   // ==================== 1. MONTH VIEW (Side-by-side on Desktop so Agenda is above the fold!) ====================
 
   Widget _buildMonthView(BuildContext context, AppState state) {
     final theme = Theme.of(context);
     final isWideDesktop = MediaQuery.of(context).size.width >= 900;
     final dayEvents = state.eventsForDay(_selectedDay, applyFilter: false);
-    final dayTasks = state.tasksForDay(_selectedDay, applyFilter: false);
+    final dayTasks = state
+        .tasksForDay(_selectedDay, applyFilter: false)
+        .where((t) => !t.isCompleted)
+        .toList();
     final daySessions = state.focusSessionsForDay(_selectedDay);
     final prayers = state.prayerTimes;
 
@@ -229,10 +259,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   children: [
                     Text(
                       entry.key,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: ArcColors.emerald,
+                        color: theme.colorScheme.primary,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -316,7 +346,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 return Column(
                   children: [
                     if (e.key > 0) const Divider(height: 1),
-                    EventCard(event: e.value),
+                    EventCard(
+                      event: e.value,
+                      dimmed: _isPastEvent(_selectedDay, e.value.endTimeMinutes),
+                    ),
                   ],
                 );
               }).toList(),
@@ -684,7 +717,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Widget _buildDayView(BuildContext context, AppState state) {
     final theme = Theme.of(context);
     final dayEvents = state.eventsForDay(_selectedDay, applyFilter: false);
-    final allDayTasks = state.tasksForDay(_selectedDay, applyFilter: false);
+    final allDayTasks = state
+        .tasksForDay(_selectedDay, applyFilter: false)
+        .where((t) => !t.isCompleted)
+        .toList();
     final timedTasks = allDayTasks.where((t) => t.dueTimeMinutes != null).toList();
     final untimedTasks = allDayTasks.where((t) => t.dueTimeMinutes == null).toList();
     final now = DateTime.now();

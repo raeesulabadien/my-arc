@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -37,16 +38,20 @@ class TaskTile extends StatelessWidget {
     return DateFormat('EEE, MMM d').format(nextDue);
   }
 
-  Color _priorityColor(int prio, Color fallback) {
+  Color _priorityColor(int prio, Brightness brightness) {
     return switch (prio) {
-      1 => ArcColors.coral,
-      2 => ArcColors.amber,
-      3 => ArcColors.brandSky,
-      _ => fallback,
+      1 => const Color(0xFFD1453B), // P1 Urgent
+      2 => const Color(0xFFEB8909), // P2 High
+      3 => const Color(0xFF246FE0), // P3 Medium
+      _ => brightness == Brightness.dark
+          ? const Color(0xFF666666)
+          : const Color(0xFF808080), // P4 Default neutral
     };
   }
 
   Future<void> _handleToggle(BuildContext context, AppState state) async {
+    final primary = Theme.of(context).colorScheme.primary;
+    HapticFeedback.mediumImpact();
     final res = await state.toggleTaskCompletion(task.id);
     if (!context.mounted) return;
     if (res.completed) {
@@ -59,12 +64,17 @@ class TaskTile extends StatelessWidget {
         icon: res.nextDueDate != null
             ? Icons.repeat_rounded
             : Icons.check_circle_rounded,
-        accent: ArcColors.emerald,
+        accent: primary,
         actionLabel: 'Undo',
-        onAction: () => state.undoTaskCompletion(
-          task.id,
-          spawnedNextId: res.spawnedNextId,
-        ),
+        onAction: () {
+          try {
+            HapticFeedback.lightImpact();
+          } catch (_) {}
+          state.undoTaskCompletion(
+            task.id,
+            spawnedNextId: res.spawnedNextId,
+          );
+        },
       );
     }
   }
@@ -73,9 +83,9 @@ class TaskTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
-    final projColor = state.projectColor(task.project);
+    final primary = theme.colorScheme.primary;
     final projLabel = state.projectLabel(task.project);
-    final checkColor = _priorityColor(task.priority, projColor);
+    final checkColor = _priorityColor(task.priority, theme.brightness);
     final muted = theme.textTheme.bodySmall?.color;
 
     final now = DateTime.now();
@@ -134,14 +144,14 @@ class TaskTile extends StatelessWidget {
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: task.isCompleted
-                                  ? checkColor
-                                  : (task.priority <= 2
+                                  ? (task.priority == 4 ? primary : checkColor)
+                                  : (task.priority <= 3
                                       ? checkColor.withValues(alpha: 0.10)
                                       : Colors.transparent),
                               border: Border.all(
                                 color: task.isCompleted
-                                    ? checkColor
-                                    : checkColor.withValues(alpha: 0.85),
+                                    ? (task.priority == 4 ? primary : checkColor)
+                                    : checkColor,
                                 width: task.priority <= 2 ? 2.0 : 1.7,
                               ),
                             ),
@@ -149,10 +159,12 @@ class TaskTile extends StatelessWidget {
                               scale: task.isCompleted ? 1.0 : 0.0,
                               duration: state.animDuration(
                                   const Duration(milliseconds: 140)),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.check_rounded,
                                 size: 14,
-                                color: Colors.white,
+                                color: task.priority == 1
+                                    ? Colors.white
+                                    : theme.colorScheme.onPrimary,
                               ),
                             ),
                           ),
@@ -243,16 +255,13 @@ class TaskTile extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.repeat_rounded,
-                                        size: 12.5,
-                                        color: ArcColors.emerald
-                                            .withValues(alpha: 0.9)),
+                                        size: 12.5, color: primary),
                                     const SizedBox(width: 3),
                                     Text(
                                       task.recurrenceLabel,
                                       style: TextStyle(
                                         fontSize: 12,
-                                        color: ArcColors.emerald
-                                            .withValues(alpha: 0.9),
+                                        color: primary,
                                       ),
                                     ),
                                   ],
@@ -275,14 +284,14 @@ class TaskTile extends StatelessWidget {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.mic_none_rounded,
-                                        size: 13, color: ArcColors.violet),
+                                    Icon(Icons.mic_none_rounded,
+                                        size: 13, color: primary),
                                     const SizedBox(width: 2),
                                     Text(
                                       '${task.voiceNotes.length}',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 12,
-                                        color: ArcColors.violet,
+                                        color: primary,
                                       ),
                                     ),
                                   ],
@@ -292,7 +301,7 @@ class TaskTile extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
-                                  color: projColor.withValues(alpha: 0.9),
+                                  color: muted,
                                 ),
                               ),
                             ],
@@ -309,7 +318,7 @@ class TaskTile extends StatelessWidget {
                       child: Icon(
                         Icons.star_rounded,
                         size: 16,
-                        color: ArcColors.amber.withValues(alpha: 0.9),
+                        color: primary,
                       ),
                     ),
                 ],

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -111,7 +110,8 @@ class AppState extends ChangeNotifier {
   SecretKey? _unlockedVaultKey;
   List<JournalEntry> _unlockedJournalEntries = [];
 
-  ArcThemePreset _themePreset = ArcThemePreset.dark;
+  ArcThemePreset _themePreset = ArcThemePreset.system;
+  ArcAccentPreset _accentPreset = ArcAccentPreset.arcBlue;
   bool _soundEnabled = true;
   bool _batterySavingMode = false;
   bool _notificationsEnabled = true;
@@ -153,15 +153,6 @@ class AppState extends ChangeNotifier {
 
   AppState(this._store);
 
-  static bool get _isFlutterTestEnv {
-    if (kIsWeb) return false;
-    try {
-      return Platform.environment.containsKey('FLUTTER_TEST');
-    } catch (_) {
-      return false;
-    }
-  }
-
   Future<void> init({bool? forceShowOnboarding}) async {
     await _store.init();
     final alreadyOnboarded = _store.loadOnboardingCompleted();
@@ -181,9 +172,11 @@ class AppState extends ChangeNotifier {
     final savedTheme = _store.loadThemeMode();
     _themePreset = switch (savedTheme) {
       'light' => ArcThemePreset.light,
-      'dim' => ArcThemePreset.dim,
-      _ => ArcThemePreset.dark,
+      'oled' => ArcThemePreset.oled,
+      'dark' || 'dim' => ArcThemePreset.dark,
+      _ => ArcThemePreset.system,
     };
+    _accentPreset = ArcAccentPreset.fromName(_store.loadAccentPreset());
     _soundEnabled = _store.loadSoundEnabled();
     _batterySavingMode = _store.loadBatterySaving();
     _notificationsEnabled = _store.loadNotificationsEnabled();
@@ -200,153 +193,109 @@ class AppState extends ChangeNotifier {
     _onboardingCompleted = alreadyOnboarded;
     if (forceShowOnboarding != null) {
       _showOnboardingFlow = forceShowOnboarding;
-    } else if (!alreadyOnboarded && !_isFlutterTestEnv) {
-      _showOnboardingFlow = true;
+    } else {
+      // Clean direct entry for new users — no mandatory tour/quote blocker.
+      _showOnboardingFlow = false;
+      if (!alreadyOnboarded) {
+        _onboardingCompleted = true;
+        await _store.saveOnboardingCompleted(true);
+      }
     }
 
-    if (_tasks.isEmpty) _seedStarterTasks();
-    if (_events.isEmpty) _seedStarterEvents();
-    if (_habits.isEmpty) _seedStarterHabits();
-    if (_notes.isEmpty) _seedStarterNotes();
+    final introAlreadySeeded = _store.loadIntroSeeded();
+    if (!introAlreadySeeded) {
+      if (_tasks.isEmpty) _seedIntroTasks();
+      if (_events.isEmpty) _seedIntroEvents();
+      if (_habits.isEmpty) _seedIntroHabits();
+      if (_notes.isEmpty) _seedIntroNotes();
+      await _store.saveIntroSeeded(true);
+    }
     _pushWidgetSnapshot();
     _rescheduleNotifications();
     notifyListeners();
   }
 
-  void _seedStarterTasks() {
+  /// Epoch-old timestamp for introductory items so any user edit or deletion on any
+  /// synced device ALWAYS has a newer timestamp and never resurrects deleted intro items.
+  static final DateTime _introSeedEpoch = DateTime.utc(2025, 1, 1);
+
+  void _seedIntroTasks() {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final utc = now.toUtc();
+    final displayName = _userName.trim().isNotEmpty && _userName != 'Friend'
+        ? _userName.trim()
+        : 'to My Arc';
     _tasks = [
       TaskItem(
-        id: 'starter_task_quran',
-        title: 'Recite Quran — Rubah (¼ Para)',
+        id: 'intro_task_welcome',
+        title: 'Welcome $displayName — tap the circle to complete a task',
+        notes: 'Tap any task to set a date, time, repeat schedule, or subtasks.',
         dueDate: today,
-        dueTimeMinutes: 6 * 60 + 30,
-        recurrence: TaskRecurrence.daily,
-        project: 'deen',
-        isHighlight: true,
-        createdAt: utc,
-        updatedAt: utc,
-      ),
-      TaskItem(
-        id: 'starter_task_book',
-        title: 'Read 15 pages of current book',
-        dueDate: today,
-        dueTimeMinutes: 20 * 60,
         project: 'personal',
-        isHighlight: true,
-        createdAt: utc,
-        updatedAt: utc,
+        createdAt: _introSeedEpoch,
+        updatedAt: _introSeedEpoch,
       ),
       TaskItem(
-        id: 'starter_task_pdc',
-        title: 'Review PDC lecture notes & slides',
-        dueDate: today,
-        project: 'study',
-        attachments: const [
-          AttachmentItem(
-            id: 'att_demo_pdf',
-            label: 'PDC_Lecture_03.pdf',
-            uri: '/Documents/PDC/PDC_Lecture_03.pdf',
-            type: AttachmentType.file,
-          ),
-        ],
-        createdAt: utc,
-        updatedAt: utc,
+        id: 'intro_task_inbox',
+        title: 'Drop quick tasks in Inbox and schedule them anytime',
+        notes: 'Unscheduled tasks stay neatly in Tasks > Inbox until you pick a date.',
+        dueDate: null,
+        project: 'personal',
+        createdAt: _introSeedEpoch,
+        updatedAt: _introSeedEpoch,
       ),
     ];
     _store.saveTasks(_tasks);
   }
 
-  void _seedStarterEvents() {
+  void _seedIntroEvents() {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final utc = now.toUtc();
     _events = [
       CalendarEvent(
-        id: 'starter_event_pdc',
-        title: 'PDC Class',
+        id: 'intro_event_welcome',
+        title: 'Sample Event — tap to edit time or location',
         date: today,
         startTimeMinutes: 14 * 60,
         endTimeMinutes: 15 * 60,
-        location: 'Classroom 3',
-        notes: 'Parallel & Distributed Computing — bring lab sheet',
-        project: 'study',
-        recurrence: TaskRecurrence.weekly,
-        attachments: const [
-          AttachmentItem(
-            id: 'att_demo_link',
-            label: 'Course Portal',
-            uri: 'https://classroom.google.com',
-            type: AttachmentType.link,
-          ),
-        ],
-        createdAt: utc,
-        updatedAt: utc,
+        location: '',
+        notes: 'Add classes, meetings, or blocks in Calendar.',
+        project: 'personal',
+        createdAt: _introSeedEpoch,
+        updatedAt: _introSeedEpoch,
       ),
     ];
     _store.saveEvents(_events);
   }
 
-  void _seedStarterHabits() {
-    final utc = DateTime.now().toUtc();
+  void _seedIntroHabits() {
     _habits = [
       HabitItem(
-        id: 'habit_quran',
-        name: 'Quran Recitation',
-        type: HabitType.quranPara,
-        unit: 'Para',
-        dailyGoal: 0.5,
-        colorValue: 0xFF10B981,
-        subtitle: 'Khatm Goal — 30 Paras',
-        createdAt: utc,
-        updatedAt: utc,
-      ),
-      HabitItem(
-        id: 'habit_books',
-        name: 'Book Reading',
-        type: HabitType.bookPages,
-        unit: 'pages',
-        dailyGoal: 15,
-        colorValue: 0xFF0EA5E9,
-        subtitle: 'Feel-Good Productivity',
-        totalBookPages: 300,
-        createdAt: utc,
-        updatedAt: utc,
-      ),
-      HabitItem(
-        id: 'habit_exercise',
-        name: 'Exercise',
-        type: HabitType.exercise,
-        unit: 'min',
-        dailyGoal: 30,
-        colorValue: 0xFFF43F5E,
-        subtitle: 'Move daily',
-        createdAt: utc,
-        updatedAt: utc,
+        id: 'intro_habit_checkin',
+        name: 'Daily Check-in',
+        type: HabitType.custom,
+        unit: 'done',
+        dailyGoal: 1,
+        colorValue: _accentPreset.lightColor.toARGB32(),
+        subtitle: 'Tap + to track daily consistency',
+        createdAt: _introSeedEpoch,
+        updatedAt: _introSeedEpoch,
       ),
     ];
     _store.saveHabits(_habits);
   }
 
-  void _seedStarterNotes() {
-    final utc = DateTime.now().toUtc();
+  void _seedIntroNotes() {
     _notes = [
       NoteItem(
-        id: 'starter_note_welcome',
-        title: 'Ideas & Readwise Captures',
-        body: '## Quick Catcher\n'
-            '> "We are what we repeatedly do. Excellence, then, is not an act, but a habit."\n\n'
-            '- [x] Capture quotes, articles & fleeting ideas\n'
-            '- [ ] Pin key study references & PDFs\n'
-            '- [ ] Convert action items straight into Tasks',
-        tags: const ['idea', 'readwise'],
-        colorKey: 'sky',
+        id: 'intro_note_welcome',
+        title: 'Welcome to Notes',
+        body: 'Write quick thoughts, ideas, or simple checklists here.\n'
+            'Plain text — just type naturally without any markdown syntax.',
         project: 'personal',
-        isPinned: true,
-        createdAt: utc,
-        updatedAt: utc,
+        isPinned: false,
+        createdAt: _introSeedEpoch,
+        updatedAt: _introSeedEpoch,
       ),
     ];
     _store.saveNotes(_notes);
@@ -362,9 +311,13 @@ class AppState extends ChangeNotifier {
 
   // --- Getters ---
 
-  ThemeMode get themeMode =>
-      _themePreset == ArcThemePreset.light ? ThemeMode.light : ThemeMode.dark;
+  ThemeMode get themeMode => switch (_themePreset) {
+        ArcThemePreset.light => ThemeMode.light,
+        ArcThemePreset.dark || ArcThemePreset.oled => ThemeMode.dark,
+        ArcThemePreset.system => ThemeMode.system,
+      };
   ArcThemePreset get themePreset => _themePreset;
+  ArcAccentPreset get accentPreset => _accentPreset;
   bool get soundEnabled => _soundEnabled;
   bool get batterySavingMode => _batterySavingMode;
   bool get notificationsEnabled => _notificationsEnabled;
@@ -457,6 +410,7 @@ class AppState extends ChangeNotifier {
         .trim();
 
     WidgetSyncService.updateHomeWidgets(
+      accentColorValue: _accentPreset.lightColor.toARGB32(),
       arcPercent: (todayArcProgress * 100).round().clamp(0, 100),
       prayersDone: prayedCountFor(today),
       tasksDone: completedToday.length,
@@ -1031,6 +985,7 @@ class AppState extends ChangeNotifier {
     await _store.saveNotes(_notes);
     await _store.saveNlpMemory(_nlpMemory);
     await _store.saveJournalRecords(_journalRecords);
+    await _store.saveIntroSeeded(true);
     _pushWidgetSnapshot();
     _rescheduleNotifications();
     notifyListeners();
@@ -1134,8 +1089,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setAccentPreset(ArcAccentPreset preset) async {
+    _accentPreset = preset;
+    await _store.saveAccentPreset(preset.name);
+    _pushWidgetSnapshot();
+    notifyListeners();
+  }
+
   Future<void> setThemeMode(ThemeMode mode) async {
-    await setThemePreset(mode == ThemeMode.light ? ArcThemePreset.light : ArcThemePreset.dark);
+    await setThemePreset(switch (mode) {
+      ThemeMode.light => ArcThemePreset.light,
+      ThemeMode.dark => ArcThemePreset.dark,
+      ThemeMode.system => ArcThemePreset.system,
+    });
   }
 
   Future<void> toggleThemeMode() async {
@@ -1289,6 +1255,57 @@ class AppState extends ChangeNotifier {
     return activeDays;
   }
 
+  /// Current consecutive-day streak for a habit (counts backwards from today, or yesterday if today not logged yet).
+  int habitCurrentStreak(String habitId) {
+    final today = _todayDate;
+    var streak = 0;
+    var cursor = habitTotalForDay(habitId, today) > 0
+        ? today
+        : today.subtract(const Duration(days: 1));
+    for (var i = 0; i < 365; i++) {
+      if (habitTotalForDay(habitId, cursor) > 0) {
+        streak++;
+        cursor = cursor.subtract(const Duration(days: 1));
+      } else {
+        break;
+      }
+    }
+    return streak;
+  }
+
+  /// Last-7-days consistency count (0..7).
+  int habitActiveDaysLast7(String habitId) {
+    final today = _todayDate;
+    var count = 0;
+    for (var i = 0; i < 7; i++) {
+      if (habitTotalForDay(habitId, today.subtract(Duration(days: i))) > 0) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Simple 1-tap habit toggle for today (done <-> undone).
+  Future<bool> toggleHabitToday(String habitId) async {
+    final today = _todayDate;
+    final key = dateKey(today);
+    final doneToday = habitTotalForDay(habitId, today) > 0;
+    if (doneToday) {
+      _habitLogs.removeWhere((l) => l.habitId == habitId && l.dateKey == key);
+      await _store.saveHabitLogs(_habitLogs);
+      SoundService.playUndo();
+      _pushWidgetSnapshot();
+      _scheduleAutoSync();
+      notifyListeners();
+      return false;
+    } else {
+      final habit = _habits.where((h) => h.id == habitId).firstOrNull;
+      final amount = (habit != null && habit.dailyGoal > 0) ? habit.dailyGoal : 1.0;
+      await logHabitProgress(habitId, amount, day: today);
+      return true;
+    }
+  }
+
   Future<void> logHabitProgress(
     String habitId,
     double value, {
@@ -1335,6 +1352,18 @@ class AppState extends ChangeNotifier {
     );
     await _store.saveHabits(_habits);
     SoundService.playCreate();
+    _pushWidgetSnapshot();
+    _scheduleAutoSync();
+    notifyListeners();
+  }
+
+  Future<void> deleteHabit(String id) async {
+    final idx = _habits.indexWhere((h) => h.id == id);
+    if (idx == -1) return;
+    final nowUtc = DateTime.now().toUtc();
+    _habits[idx] = _habits[idx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
+    await _store.saveHabits(_habits);
+    SoundService.playClear();
     _pushWidgetSnapshot();
     _scheduleAutoSync();
     notifyListeners();
@@ -1606,8 +1635,10 @@ class AppState extends ChangeNotifier {
   Future<void> deleteTask(String id) async {
     final idx = _tasks.indexWhere((t) => t.id == id);
     if (idx == -1) return;
-    _tasks[idx] = _tasks[idx].copyWith(deletedAt: DateTime.now().toUtc());
+    final nowUtc = DateTime.now().toUtc();
+    _tasks[idx] = _tasks[idx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
     await _store.saveTasks(_tasks);
+    SoundService.playClear();
     _pushWidgetSnapshot();
     _scheduleAutoSync();
     notifyListeners();
@@ -1664,8 +1695,10 @@ class AppState extends ChangeNotifier {
   Future<void> deleteEvent(String id) async {
     final idx = _events.indexWhere((e) => e.id == id);
     if (idx == -1) return;
-    _events[idx] = _events[idx].copyWith(deletedAt: DateTime.now().toUtc());
+    final nowUtc = DateTime.now().toUtc();
+    _events[idx] = _events[idx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
     await _store.saveEvents(_events);
+    SoundService.playClear();
     _pushWidgetSnapshot();
     _rescheduleNotifications();
     _scheduleAutoSync();
@@ -1902,8 +1935,37 @@ class AppState extends ChangeNotifier {
     _unlockedJournalEntries = [];
     await _store.saveVaultConfig(result.config);
     SoundService.playCreate();
+    _scheduleAutoSync();
     notifyListeners();
     return result.recoveryKeyDisplay;
+  }
+
+  /// Explicitly resets the Journal Vault (when the user forgot their journal passphrase/key).
+  /// Marks unreadable encrypted journal records as deleted and clears vault config so the
+  /// user can set up a fresh journal vault without losing tasks, events, notes, or habits.
+  Future<void> resetJournalVault() async {
+    final nowUtc = DateTime.now().toUtc();
+    _journalRecords = _journalRecords
+        .map((r) => r.isDeleted
+            ? r
+            : EncryptedJournalRecord(
+                id: r.id,
+                dateKey: r.dateKey,
+                ciphertextB64: r.ciphertextB64,
+                nonceB64: r.nonceB64,
+                macB64: r.macB64,
+                createdAt: r.createdAt,
+                updatedAt: nowUtc,
+                deletedAt: nowUtc,
+              ))
+        .toList();
+    _vaultConfig = null;
+    _unlockedVaultKey = null;
+    _unlockedJournalEntries = [];
+    await _store.clearVaultConfig();
+    await _store.saveJournalRecords(_journalRecords);
+    SoundService.playClear();
+    notifyListeners();
   }
 
   Future<bool> unlockJournalVault(String secret) async {
@@ -2185,7 +2247,8 @@ class AppState extends ChangeNotifier {
   Future<void> deleteNote(String id) async {
     final idx = _notes.indexWhere((n) => n.id == id);
     if (idx == -1) return;
-    _notes[idx] = _notes[idx].copyWith(deletedAt: DateTime.now().toUtc());
+    final nowUtc = DateTime.now().toUtc();
+    _notes[idx] = _notes[idx].copyWith(deletedAt: nowUtc, updatedAt: nowUtc);
     await _store.saveNotes(_notes);
     SoundService.playClear();
     _pushWidgetSnapshot();

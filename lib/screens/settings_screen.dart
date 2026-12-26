@@ -38,8 +38,9 @@ class SettingsScreen extends StatelessWidget {
 
   String _themeLabel(ArcThemePreset p) => switch (p) {
         ArcThemePreset.light => 'Light',
-        ArcThemePreset.dim => 'Dim',
         ArcThemePreset.dark => 'Dark',
+        ArcThemePreset.oled => 'Dark (OLED)',
+        ArcThemePreset.system => 'System',
       };
 
   @override
@@ -104,7 +105,7 @@ class SettingsScreen extends StatelessWidget {
         _SettingsRow(
           icon: Icons.palette_outlined,
           title: 'Theme',
-          subtitle: _themeLabel(state.themePreset),
+          subtitle: '${_themeLabel(state.themePreset)} · ${state.accentPreset.label}',
           onTap: () => _pushSubPage(
             context,
             'Theme',
@@ -153,17 +154,6 @@ class SettingsScreen extends StatelessWidget {
             context,
             'Backup & Restore',
             (ctx) => _buildBackupPage(ctx),
-          ),
-        ),
-        const Divider(height: 1),
-        _SettingsRow(
-          icon: Icons.explore_outlined,
-          title: 'App Tour & Quotes',
-          subtitle: 'Replay welcome screens, quotes & tab guide',
-          onTap: () => _pushSubPage(
-            context,
-            'App Tour & Help',
-            (ctx) => _buildTourPage(ctx),
           ),
         ),
       ],
@@ -342,36 +332,105 @@ class SettingsScreen extends StatelessWidget {
 
   Widget _buildThemePage(BuildContext context) {
     final state = context.watch<AppState>();
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
     return ArcPageScroll(
       maxWidth: 740,
       children: [
+        Text('APPEARANCE', style: theme.textTheme.labelMedium),
+        const SizedBox(height: 8),
         ArcSectionCard(
           child: Column(
             children: [
               _ThemeOptionTile(
+                label: 'System',
+                description: 'Match your device light or dark appearance',
+                swatch: brightness == Brightness.dark
+                    ? ArcColors.darkCanvas
+                    : ArcColors.lightCanvas,
+                selected: state.themePreset == ArcThemePreset.system,
+                onTap: () => state.setThemePreset(ArcThemePreset.system),
+              ),
+              const Divider(height: 1),
+              _ThemeOptionTile(
                 label: 'Light',
-                description: 'Crisp pearl canvas for bright daylight focus',
+                description: 'Warm neutral white canvas for bright daylight focus',
                 swatch: ArcColors.lightCanvas,
                 selected: state.themePreset == ArcThemePreset.light,
                 onTap: () => state.setThemePreset(ArcThemePreset.light),
               ),
               const Divider(height: 1),
               _ThemeOptionTile(
-                label: 'Dim',
-                description: 'Calm twilight slate — easy on the eyes',
-                swatch: ArcColors.dimCanvas,
-                selected: state.themePreset == ArcThemePreset.dim,
-                onTap: () => state.setThemePreset(ArcThemePreset.dim),
-              ),
-              const Divider(height: 1),
-              _ThemeOptionTile(
                 label: 'Dark',
-                description: 'Deep cobalt-obsidian dark mode',
+                description: 'Low-glare neutral charcoal for comfortable focus',
                 swatch: ArcColors.darkCanvas,
                 selected: state.themePreset == ArcThemePreset.dark,
                 onTap: () => state.setThemePreset(ArcThemePreset.dark),
               ),
+              const Divider(height: 1),
+              _ThemeOptionTile(
+                label: 'Dark (OLED)',
+                description: 'Pure black Lights Out canvas for OLED screens',
+                swatch: ArcColors.oledCanvas,
+                selected: state.themePreset == ArcThemePreset.oled,
+                onTap: () => state.setThemePreset(ArcThemePreset.oled),
+              ),
             ],
+          ),
+        ),
+        const SizedBox(height: 22),
+        Text('ACCENT COLOR', style: theme.textTheme.labelMedium),
+        const SizedBox(height: 8),
+        ArcSectionCard(
+          child: Column(
+            children: ArcAccentPreset.values.asMap().entries.map((entry) {
+              final preset = entry.value;
+              final swatch = preset.forBrightness(brightness);
+              final selected = state.accentPreset == preset;
+              return Column(
+                children: [
+                  if (entry.key > 0) const Divider(height: 1),
+                  InkWell(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      state.setAccentPreset(preset);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 13),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: swatch,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: theme.colorScheme.outline,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Text(
+                              preset.label,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          if (selected)
+                            Icon(
+                              Icons.check_circle_rounded,
+                              size: 20,
+                              color: theme.colorScheme.primary,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }).toList(),
           ),
         ),
       ],
@@ -580,51 +639,6 @@ class SettingsScreen extends StatelessWidget {
                           : Icons.error_outline_rounded,
                     );
                   }
-                },
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTourPage(BuildContext context) {
-    final theme = Theme.of(context);
-    final state = context.watch<AppState>();
-    return ArcPageScroll(
-      maxWidth: 740,
-      children: [
-        ArcSectionCard(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.explore_outlined,
-                    color: ArcColors.emerald),
-                title: Text('Interactive App Tour Guide',
-                    style: theme.textTheme.titleMedium),
-                subtitle: Text(
-                  'Walk through each tab and shortcut in 60 seconds',
-                  style: theme.textTheme.bodySmall,
-                ),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  state.startOnboarding(tourOnly: true);
-                },
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.auto_awesome_outlined,
-                    color: ArcColors.amber),
-                title: Text('Replay Welcome & 3 Quotes',
-                    style: theme.textTheme.titleMedium),
-                subtitle: Text(
-                  'Revisit the welcome setup and 3 motivational focus quotes',
-                  style: theme.textTheme.bodySmall,
-                ),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  state.startOnboarding(tourOnly: false);
                 },
               ),
             ],

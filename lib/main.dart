@@ -30,20 +30,35 @@ class MyArcApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final preset = context.select<AppState, ArcThemePreset>((s) => s.themePreset);
-    final isDark = preset != ArcThemePreset.light;
+    final themePreset =
+        context.select<AppState, ArcThemePreset>((s) => s.themePreset);
+    final accentPreset =
+        context.select<AppState, ArcAccentPreset>((s) => s.accentPreset);
+    final platformDark =
+        MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    final isDark = themePreset == ArcThemePreset.dark ||
+        themePreset == ArcThemePreset.oled ||
+        (themePreset == ArcThemePreset.system && platformDark);
+    final isOled = themePreset == ArcThemePreset.oled;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         systemNavigationBarColor: Colors.transparent,
         statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-        systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        systemNavigationBarIconBrightness:
+            isDark ? Brightness.light : Brightness.dark,
       ),
       child: MaterialApp(
         title: 'My Arc',
         debugShowCheckedModeBanner: false,
-        theme: ArcTheme.forPreset(preset),
+        theme: ArcTheme.light(accent: accentPreset),
+        darkTheme: ArcTheme.dark(accent: accentPreset, oled: isOled),
+        themeMode: switch (themePreset) {
+          ArcThemePreset.light => ThemeMode.light,
+          ArcThemePreset.dark || ArcThemePreset.oled => ThemeMode.dark,
+          ArcThemePreset.system => ThemeMode.system,
+        },
         home: const AppShell(),
       ),
     );

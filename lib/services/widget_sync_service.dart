@@ -32,10 +32,12 @@ class WidgetSyncService {
     required String pinnedNoteTitle,
     required String pinnedNoteSnippet,
     required int notesCount,
+    int accentColorValue = 0xFF0284C7,
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
       await Future.wait([
+        HomeWidget.saveWidgetData<int>('accent_color', accentColorValue),
         HomeWidget.saveWidgetData<int>('arc_percent', arcPercent),
         HomeWidget.saveWidgetData<int>('prayers_done', prayersDone),
         HomeWidget.saveWidgetData<int>('tasks_done', tasksDone),

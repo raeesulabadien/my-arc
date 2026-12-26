@@ -218,7 +218,7 @@ class _TodayScreenState extends State<TodayScreen> {
         ArcSectionHeader(
           title: 'TODAY',
           icon: Icons.check_circle_outline_rounded,
-          iconColor: ArcColors.brandSky,
+          iconColor: theme.colorScheme.primary,
           count: dueToday.length,
         ),
         if (dueToday.isEmpty)
@@ -290,7 +290,7 @@ class _TodayScreenState extends State<TodayScreen> {
           ArcSectionHeader(
             title: 'SCHEDULE',
             icon: Icons.event_rounded,
-            iconColor: ArcColors.sky,
+            iconColor: theme.colorScheme.primary,
             count: events.length,
           ),
           ArcSectionCard(
@@ -324,8 +324,8 @@ class _TodayScreenState extends State<TodayScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Icon(Icons.auto_graph_rounded,
-                          size: 18, color: ArcColors.emerald),
+                      Icon(Icons.auto_graph_rounded,
+                          size: 18, color: theme.colorScheme.primary),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(

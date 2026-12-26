@@ -89,7 +89,7 @@ class MoreScreen extends StatelessWidget {
             children: [
               _MoreRow(
                 icon: Icons.auto_graph_rounded,
-                accent: ArcColors.emerald,
+                accent: theme.colorScheme.primary,
                 title: 'Habits & Deen',
                 subtitle: '$prayed/5 Namaz · $habitsHit/${habits.length} habits today',
                 onTap: () => state.setDestination(AppDestination.habits),
@@ -99,7 +99,7 @@ class MoreScreen extends StatelessWidget {
                 valueListenable: state.focusTick,
                 builder: (_, __, ___) => _MoreRow(
                   icon: Icons.timer_outlined,
-                  accent: ArcColors.amber,
+                  accent: theme.colorScheme.primary,
                   title: 'Focus',
                   subtitle: state.isFocusRunning
                       ? '${state.focusRemaining.inMinutes}:${(state.focusRemaining.inSeconds % 60).toString().padLeft(2, '0')} running · ${state.activeFocusTitle}'
@@ -110,7 +110,7 @@ class MoreScreen extends StatelessWidget {
               const Divider(height: 1),
               _MoreRow(
                 icon: Icons.lock_outline_rounded,
-                accent: ArcColors.violet,
+                accent: theme.colorScheme.primary,
                 title: 'Journal',
                 subtitle: state.isVaultUnlocked
                     ? 'Unlocked · ${state.unlockedJournalEntries.length} private entries'
@@ -130,7 +130,7 @@ class MoreScreen extends StatelessWidget {
             children: [
               _MoreRow(
                 icon: Icons.nights_stay_outlined,
-                accent: ArcColors.indigo,
+                accent: theme.colorScheme.primary,
                 title: 'Evening Shutdown',
                 subtitle: 'Review unfinished tasks & roll over to tomorrow',
                 onTap: () => showEveningShutdownSheet(context),
@@ -138,7 +138,7 @@ class MoreScreen extends StatelessWidget {
               const Divider(height: 1),
               _MoreRow(
                 icon: Icons.widgets_outlined,
-                accent: ArcColors.brandSky,
+                accent: theme.colorScheme.primary,
                 title: 'Widget Companion Hub',
                 subtitle: 'Compact dashboard for tasks, focus & quick capture',
                 onTap: state.toggleMiniWidgetMode,
@@ -146,7 +146,7 @@ class MoreScreen extends StatelessWidget {
               const Divider(height: 1),
               _MoreRow(
                 icon: Icons.settings_outlined,
-                accent: theme.colorScheme.onSurface,
+                accent: theme.colorScheme.primary,
                 title: 'Settings',
                 subtitle: 'Account, theme, notifications, prayer times & backup',
                 onTap: () => state.setDestination(AppDestination.settings),

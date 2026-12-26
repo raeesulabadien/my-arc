@@ -1,5 +1,5 @@
 #define MyAppName "My Arc"
-#define MyAppVersion "3.1.0"
+#define MyAppVersion "3.1.1"
 #define MyAppPublisher "My Arc"
 #define MyAppExeName "my_arc.exe"
 #define MyAppAumid "com.myarc.MyArc"

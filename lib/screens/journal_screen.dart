@@ -161,16 +161,13 @@ class _JournalScreenState extends State<JournalScreen> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: _busy ? null : _createVault,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ArcColors.violet,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                    ),
                     child: _busy
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: theme.colorScheme.onPrimary),
                           )
                         : const Text('Create Encrypted Vault'),
                   ),
@@ -303,18 +300,26 @@ class _JournalScreenState extends State<JournalScreen> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: _busy ? null : _unlockVault,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ArcColors.violet,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                    ),
                     child: _busy
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: theme.colorScheme.onPrimary),
                           )
                         : const Text('Unlock Vault'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextButton(
+                  onPressed: _busy ? null : () => _confirmResetVault(context, state),
+                  child: Text(
+                    'Forgot passphrase? Reset Journal Vault',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: theme.textTheme.bodySmall?.color,
+                    ),
                   ),
                 ),
               ],
@@ -323,6 +328,39 @@ class _JournalScreenState extends State<JournalScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _confirmResetVault(BuildContext context, AppState state) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Journal Vault?'),
+        content: Text(
+          state.encryptedJournalCount > 0
+              ? 'This clears the locked journal passphrase and ${state.encryptedJournalCount} unreadable encrypted journal entr${state.encryptedJournalCount == 1 ? 'y' : 'ies'} so you can create a fresh Journal passphrase. Your Tasks, Calendar, Notes, and Habits are NOT affected.'
+              : 'This clears the locked journal passphrase so you can set a new one. Your Tasks, Calendar, Notes, and Habits are NOT affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: ArcColors.coral,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Reset Vault'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await state.resetJournalVault();
+      _passCtrl.clear();
+      setState(() => _errorMsg = null);
+    }
   }
 
   Widget _buildUnlockedVault(BuildContext context, AppState state) {

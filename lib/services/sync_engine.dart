@@ -20,12 +20,20 @@ class SyncEngine {
     _cachedFileId = null;
   }
 
-  /// Merges two lists of JSON records by `id`, keeping whichever has the newer `updatedAt`.
+  /// Merges two lists of JSON records by `id`, keeping whichever has the newer effective
+  /// timestamp (`max(updatedAt, deletedAt)` so tombstones ALWAYS win over older live records).
   static List<Map<String, dynamic>> mergeById(
     List<Map<String, dynamic>> local,
     List<Map<String, dynamic>> remote,
   ) {
     final merged = <String, Map<String, dynamic>>{};
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+    DateTime effectiveTs(Map<String, dynamic> item) {
+      final updated = DateTime.tryParse(item['updatedAt'] as String? ?? '') ?? epoch;
+      final deleted = DateTime.tryParse(item['deletedAt'] as String? ?? '') ?? epoch;
+      return deleted.isAfter(updated) ? deleted : updated;
+    }
 
     void ingest(List<Map<String, dynamic>> items) {
       for (final item in items) {
@@ -35,11 +43,14 @@ class SyncEngine {
         if (existing == null) {
           merged[id] = item;
         } else {
-          final existingTs = DateTime.tryParse(existing['updatedAt'] as String? ?? '') ??
-              DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-          final incomingTs = DateTime.tryParse(item['updatedAt'] as String? ?? '') ??
-              DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+          final existingTs = effectiveTs(existing);
+          final incomingTs = effectiveTs(item);
           if (incomingTs.isAfter(existingTs)) {
+            merged[id] = item;
+          } else if (incomingTs.isAtSameMomentAs(existingTs) &&
+              item['deletedAt'] != null &&
+              existing['deletedAt'] == null) {
+            // On exact-millisecond tie, deletion tombstone wins (never resurrect deleted data)
             merged[id] = item;
           }
         }
