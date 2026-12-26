@@ -4,11 +4,13 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/attachment_item.dart';
 import '../models/calendar_event.dart';
+import '../models/focus_session.dart';
 import '../models/journal_models.dart';
 import '../models/task_item.dart';
 import '../services/file_upload_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'arc_toast.dart';
 import 'attachment_chips.dart';
 import 'voice_notes_bar.dart';
 
@@ -205,48 +207,56 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
     final state = context.watch<AppState>();
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
+    final maxSheetHeight =
+        (MediaQuery.sizeOf(context).height - bottomInset - 36).clamp(320.0, 680.0);
+
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 680),
+          constraints: BoxConstraints(maxWidth: 680, maxHeight: maxSheetHeight),
           child: Container(
             margin: const EdgeInsets.all(14),
-            padding: const EdgeInsets.all(22),
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 18),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: theme.colorScheme.outline),
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        _isEvent ? 'CALENDAR EVENT' : 'TASK DETAILS',
-                        style: theme.textTheme.labelMedium,
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: _delete,
-                        tooltip: 'Delete',
-                        icon: const Icon(Icons.delete_outline_rounded,
-                            size: 19, color: ArcColors.coral),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close_rounded, size: 19),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      _isEvent ? 'CALENDAR EVENT' : 'TASK DETAILS',
+                      style: theme.textTheme.labelMedium,
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: _delete,
+                      tooltip: 'Delete',
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          size: 19, color: ArcColors.coral),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      tooltip: 'Close',
+                      icon: const Icon(Icons.close_rounded, size: 19),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                   TextField(
                     controller: _titleCtrl,
                     style: theme.textTheme.titleLarge,
@@ -282,6 +292,15 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                         ),
                         onPressed: _pickTime,
                       ),
+                      if (!_isEvent && _dueDate != null)
+                        ActionChip(
+                          avatar: const Icon(Icons.inbox_outlined, size: 15),
+                          label: const Text('Move to Inbox'),
+                          onPressed: () => setState(() {
+                            _dueDate = null;
+                            _dueTimeMinutes = null;
+                          }),
+                        ),
                       if (!_isEvent && _dueTimeMinutes != null)
                         ActionChip(
                           label: const Text('Clear Time'),
@@ -302,14 +321,74 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                           label: Text(_recurrence == TaskRecurrence.none ? 'Repeat' : _recurrence.name),
                         ),
                       ),
+                      if (!_isEvent && !widget.task!.isCompleted)
+                        ActionChip(
+                          avatar: const Icon(Icons.bolt_rounded, size: 15, color: ArcColors.amber),
+                          label: const Text('Start 5m Focus'),
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            state.startFocusTimer(
+                              task: widget.task!,
+                              mode: FocusMode.fiveMin,
+                            );
+                          },
+                        ),
                     ],
                   ),
+
+                  // Clear occurrence vs. series control for recurring tasks
+                  if (!_isEvent && _recurrence != TaskRecurrence.none) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: ArcColors.emerald.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: ArcColors.emerald.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          Text(
+                            'Repeating series · Saving updates future repeats',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              final next = await state.skipRecurringOccurrence(widget.task!.id);
+                              if (context.mounted) {
+                                Navigator.of(context).pop();
+                                if (next != null) {
+                                  ArcToast.show(
+                                    context,
+                                    'Skipped to ${DateFormat('EEE, MMM d').format(next)}',
+                                    icon: Icons.skip_next_rounded,
+                                  );
+                                }
+                              }
+                            },
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: const Text('Skip Occurrence'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
 
                   if (!_isEvent) ...[
                     const SizedBox(height: 14),
                     Text('PRIORITY', style: theme.textTheme.labelMedium),
                     const SizedBox(height: 8),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         for (final p in const [
                           (1, 'P1 Urgent', ArcColors.coral),
@@ -317,31 +396,28 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                           (3, 'P3 Medium', ArcColors.sky),
                           (4, 'P4 Normal', ArcColors.teal),
                         ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: InkWell(
-                              onTap: () => setState(() => _priority = p.$1),
-                              borderRadius: BorderRadius.circular(9),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: _priority == p.$1
-                                      ? p.$3.withValues(alpha: 0.16)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(9),
-                                  border: Border.all(
-                                    color: _priority == p.$1 ? p.$3 : theme.colorScheme.outline,
-                                  ),
+                          InkWell(
+                            onTap: () => setState(() => _priority = p.$1),
+                            borderRadius: BorderRadius.circular(9),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: _priority == p.$1
+                                    ? p.$3.withValues(alpha: 0.16)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: _priority == p.$1 ? p.$3 : theme.colorScheme.outline,
                                 ),
-                                child: Text(
-                                  p.$2,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: _priority == p.$1
-                                        ? p.$3
-                                        : theme.textTheme.bodySmall?.color,
-                                  ),
+                              ),
+                              child: Text(
+                                p.$2,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _priority == p.$1
+                                      ? p.$3
+                                      : theme.textTheme.bodySmall?.color,
                                 ),
                               ),
                             ),
@@ -469,21 +545,29 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                   ],
 
                   const SizedBox(height: 16),
-                  Row(
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
                     children: [
                       Text('LINKS & DOCUMENTS', style: theme.textTheme.labelMedium),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: _addLinkDialog,
-                        icon: const Icon(Icons.link_rounded, size: 16),
-                        label: const Text('Web URL'),
-                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                      ),
-                      TextButton.icon(
-                        onPressed: _uploadFile,
-                        icon: const Icon(Icons.upload_file_rounded, size: 16),
-                        label: const Text('Document'),
-                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton.icon(
+                            onPressed: _addLinkDialog,
+                            icon: const Icon(Icons.link_rounded, size: 16),
+                            label: const Text('Web URL'),
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                          ),
+                          TextButton.icon(
+                            onPressed: _uploadFile,
+                            icon: const Icon(Icons.upload_file_rounded, size: 16),
+                            label: const Text('Document'),
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -496,16 +580,22 @@ class _ItemDetailContentState extends State<_ItemDetailContent> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _save,
-                      child: const Text('Save Changes'),
+                  const SizedBox(height: 8),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 10),
+                Divider(height: 1, color: theme.colorScheme.outline),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _save,
+                    child: const Text('Save Changes'),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

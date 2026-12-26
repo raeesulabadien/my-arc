@@ -378,152 +378,134 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
     final minPage = state.onboardingTourOnly ? (1 + _quotes.length) : 0;
-    final visibleDots = _totalPages - minPage;
-    final activeDot = (_currentPage - minPage).clamp(0, visibleDots - 1);
+    final visiblePages = _totalPages - minPage;
+    final currentStep = (_currentPage - minPage + 1).clamp(1, visiblePages);
+    final progress = currentStep / visiblePages;
     final isLastPage = _currentPage == _totalPages - 1;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 20),
-              child: Column(
-                children: [
-                  // Top Bar: Logo + Skip button
-                  Row(
-                    children: [
-                      const MyArcLogo(size: 28),
-                      const SizedBox(width: 9),
-                      Text(
-                        'My Arc',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const Spacer(),
-                      if (!isLastPage)
-                        TextButton(
-                          onPressed: () => _finish(state),
-                          child: Text(
-                            _currentPage == 0 ? 'Skip Setup' : 'Skip Tour',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Main Slide Content
-                  Expanded(
-                    child: PageView.builder(
-                      controller: _pageCtrl,
-                      physics: state.onboardingTourOnly
-                          ? const ClampingScrollPhysics()
-                          : const BouncingScrollPhysics(),
-                      onPageChanged: (idx) {
-                        if (state.onboardingTourOnly && idx < minPage) {
-                          _pageCtrl.jumpToPage(minPage);
-                          return;
-                        }
-                        setState(() => _currentPage = idx);
-                      },
-                      itemCount: _totalPages,
-                      itemBuilder: (ctx, index) {
-                        if (index == 0) {
-                          return _buildWelcomeSlide(ctx, state);
-                        }
-                        final quoteIdx = index - 1;
-                        if (quoteIdx < _quotes.length) {
-                          return _buildQuoteSlide(ctx, _quotes[quoteIdx]);
-                        }
-                        final tourIdx = quoteIdx - _quotes.length;
-                        return _buildTourSlide(ctx, _tourSlides[tourIdx]);
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-                  // Bottom Navigation Controls
-                  Row(
-                    children: [
-                      if (_currentPage > minPage)
-                        OutlinedButton(
-                          onPressed: () => _goBack(state),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: theme.colorScheme.onSurface,
-                            side: BorderSide(color: theme.colorScheme.outline),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: const Text('Back'),
-                        )
-                      else
-                        const SizedBox(width: 56),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Center(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: List.generate(visibleDots, (i) {
-                                  final sel = i == activeDot;
-                                  return AnimatedContainer(
-                                    duration: const Duration(milliseconds: 180),
-                                    width: sel ? 16 : 6,
-                                    height: 6,
-                                    margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                                    decoration: BoxDecoration(
-                                      color: sel
-                                          ? ArcColors.brandSky
-                                          : theme.colorScheme.onSurface
-                                              .withValues(alpha: 0.18),
-                                      borderRadius: BorderRadius.circular(4),
+        child: Column(
+          children: [
+            // Todoist-inspired razor-thin top progress bar
+            LinearProgressIndicator(
+              value: progress,
+              minHeight: 3,
+              backgroundColor: theme.colorScheme.outline.withValues(alpha: 0.4),
+              valueColor: const AlwaysStoppedAnimation(ArcColors.brandSky),
+            ),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 22),
+                    child: Column(
+                      children: [
+                        // Minimal Top Bar: Back + Skip
+                        Row(
+                          children: [
+                            if (_currentPage > minPage)
+                              IconButton(
+                                onPressed: () => _goBack(state),
+                                tooltip: 'Back',
+                                icon: const Icon(Icons.arrow_back_rounded, size: 21),
+                                visualDensity: VisualDensity.compact,
+                              )
+                            else
+                              const Row(
+                                children: [
+                                  MyArcLogo(size: 26),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'My Arc',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15.5,
+                                      letterSpacing: -0.3,
                                     ),
-                                  );
-                                }),
+                                  ),
+                                ],
+                              ),
+                            const Spacer(),
+                            if (!isLastPage)
+                              TextButton(
+                                onPressed: () => _finish(state),
+                                child: Text(
+                                  _currentPage == 0 ? 'Skip' : 'Skip Tour',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+
+                        // Full-screen PageView
+                        Expanded(
+                          child: PageView.builder(
+                            controller: _pageCtrl,
+                            physics: state.onboardingTourOnly
+                                ? const ClampingScrollPhysics()
+                                : const BouncingScrollPhysics(),
+                            onPageChanged: (idx) {
+                              if (state.onboardingTourOnly && idx < minPage) {
+                                _pageCtrl.jumpToPage(minPage);
+                                return;
+                              }
+                              setState(() => _currentPage = idx);
+                            },
+                            itemCount: _totalPages,
+                            itemBuilder: (ctx, index) {
+                              if (index == 0) {
+                                return _buildWelcomeSlide(ctx, state);
+                              }
+                              final quoteIdx = index - 1;
+                              if (quoteIdx < _quotes.length) {
+                                return _buildQuoteSlide(ctx, _quotes[quoteIdx]);
+                              }
+                              final tourIdx = quoteIdx - _quotes.length;
+                              return _buildTourSlide(ctx, _tourSlides[tourIdx]);
+                            },
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+                        // Full-width Todoist-style Primary CTA Button
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            onPressed: () => _goNext(state),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: ArcColors.brandAzure,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 15),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                            ),
+                            child: Text(
+                              isLastPage
+                                  ? 'Start My Arc'
+                                  : (_currentPage == 0 && !state.googleConnected
+                                      ? 'Continue'
+                                      : 'Next'),
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      FilledButton.icon(
-                        onPressed: () => _goNext(state),
-                        icon: Icon(
-                          isLastPage ? Icons.rocket_launch_rounded : Icons.arrow_forward_rounded,
-                          size: 16,
-                        ),
-                        label: Text(
-                          isLastPage
-                              ? 'Start My Arc'
-                              : (_currentPage == 0 && !state.googleConnected
-                                  ? 'Continue'
-                                  : 'Next'),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ArcColors.brandAzure,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

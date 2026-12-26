@@ -13,11 +13,12 @@ import 'voice_notes_bar.dart';
 
 enum QuickCaptureMode { task, note, event }
 
-/// Instant, zero-lag Todoist / Keep-style Quick-Add sheet for Tasks, Notes/Web Clips, and Calendar Events.
+/// Instant, zero-lag Quick-Add sheet for Tasks (sensible Inbox default), Notes/Web Clips, and Events.
 Future<void> showQuickAddSheet(
   BuildContext context, {
   DateTime? defaultDate,
   int? defaultStartMinutes,
+  String? defaultProject,
   bool startAsEvent = false,
   bool startAsNote = false,
 }) {
@@ -31,6 +32,7 @@ Future<void> showQuickAddSheet(
     builder: (ctx) => _QuickAddContent(
       defaultDate: defaultDate,
       defaultStartMinutes: defaultStartMinutes,
+      defaultProject: defaultProject,
       initialMode: mode,
     ),
   );
@@ -39,11 +41,13 @@ Future<void> showQuickAddSheet(
 class _QuickAddContent extends StatefulWidget {
   final DateTime? defaultDate;
   final int? defaultStartMinutes;
+  final String? defaultProject;
   final QuickCaptureMode initialMode;
 
   const _QuickAddContent({
     this.defaultDate,
     this.defaultStartMinutes,
+    this.defaultProject,
     this.initialMode = QuickCaptureMode.task,
   });
 
@@ -74,7 +78,10 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
   void _onTextChanged() {
     final state = context.read<AppState>();
-    final p = state.parseTaskInput(_controller.text);
+    final p = state.parseTaskInput(
+      _controller.text,
+      defaultProject: widget.defaultProject,
+    );
     setState(() {
       _parsed = ParsedTaskInput(
         cleanTitle: p.cleanTitle,
@@ -313,6 +320,15 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
+                        if (_mode == QuickCaptureMode.task &&
+                            _parsed.dueDate == null &&
+                            _parsed.dueTimeMinutes == null &&
+                            _parsed.recurrence == TaskRecurrence.none)
+                          const _ParsedPill(
+                            icon: Icons.inbox_rounded,
+                            label: 'Inbox',
+                            color: ArcColors.brandSky,
+                          ),
                         if (_mode != QuickCaptureMode.note && _parsed.dueDate != null)
                           _ParsedPill(
                             icon: Icons.calendar_today_rounded,

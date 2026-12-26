@@ -152,14 +152,21 @@ class SyncEngine {
 
   /// Finds the sync file inside the app's hidden Drive `appDataFolder` (invisible to the user's
   /// normal Drive and to every other app).
-  static Future<String?> _findDriveFileId(String accessToken, {bool useCache = true}) async {
+  static Future<String?> _findDriveFileId(
+    String accessToken, {
+    bool useCache = true,
+    http.Client? client,
+  }) async {
     if (useCache && _cachedFileId != null) return _cachedFileId;
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
       'q': "name = '$syncFileName' and trashed = false",
       'fields': 'files(id, name, modifiedTime)',
       'spaces': 'appDataFolder',
     });
-    final res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 25));
+    final res = await (client != null
+            ? client.get(uri, headers: _auth(accessToken))
+            : http.get(uri, headers: _auth(accessToken)))
+        .timeout(const Duration(seconds: 25));
     if (res.statusCode == 401) throw const DriveUnauthorizedException();
     // Never treat an API failure as "no remote file" - that would overwrite remote data.
     if (res.statusCode != 200) throw Exception('Drive lookup failed (${res.statusCode})');
@@ -173,18 +180,27 @@ class SyncEngine {
   }
 
   /// Downloads the encrypted envelope, or null if none exists yet.
-  static Future<Map<String, dynamic>?> fetchRemoteEnvelope(String accessToken) async {
-    var fileId = await _findDriveFileId(accessToken, useCache: true);
+  static Future<Map<String, dynamic>?> fetchRemoteEnvelope(
+    String accessToken, {
+    http.Client? client,
+  }) async {
+    var fileId = await _findDriveFileId(accessToken, useCache: true, client: client);
     if (fileId == null) return null;
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
-    var res = await http.get(uri, headers: _auth(accessToken)).timeout(const Duration(seconds: 45));
+    var res = await (client != null
+            ? client.get(uri, headers: _auth(accessToken))
+            : http.get(uri, headers: _auth(accessToken)))
+        .timeout(const Duration(seconds: 45));
     if (res.statusCode == 404) {
       // Cached file id was deleted remotely — re-query Drive cleanly.
       _cachedFileId = null;
-      fileId = await _findDriveFileId(accessToken, useCache: false);
+      fileId = await _findDriveFileId(accessToken, useCache: false, client: client);
       if (fileId == null) return null;
       final retryUri = Uri.https('www.googleapis.com', '/drive/v3/files/$fileId', {'alt': 'media'});
-      res = await http.get(retryUri, headers: _auth(accessToken)).timeout(const Duration(seconds: 45));
+      res = await (client != null
+              ? client.get(retryUri, headers: _auth(accessToken))
+              : http.get(retryUri, headers: _auth(accessToken)))
+          .timeout(const Duration(seconds: 45));
     }
     if (res.statusCode == 401) throw const DriveUnauthorizedException();
     if (res.statusCode != 200) throw Exception('Drive download failed (${res.statusCode})');
@@ -196,17 +212,21 @@ class SyncEngine {
   }
 
   /// Creates or updates the encrypted envelope in `appDataFolder` (uses cached fileId for 2x speed).
-  static Future<bool> uploadEnvelope(String accessToken, Map<String, dynamic> envelope) async {
-    final existingId = await _findDriveFileId(accessToken, useCache: true);
+  static Future<bool> uploadEnvelope(
+    String accessToken,
+    Map<String, dynamic> envelope, {
+    http.Client? client,
+  }) async {
+    final existingId = await _findDriveFileId(accessToken, useCache: true, client: client);
     final bodyBytes = utf8.encode(jsonEncode(envelope));
 
     if (existingId != null) {
       final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files/$existingId',
           {'uploadType': 'media'});
-      final res = await http
-          .patch(uri,
-              headers: {..._auth(accessToken), 'Content-Type': 'application/json'},
-              body: bodyBytes)
+      final headers = {..._auth(accessToken), 'Content-Type': 'application/json'};
+      final res = await (client != null
+              ? client.patch(uri, headers: headers, body: bodyBytes)
+              : http.patch(uri, headers: headers, body: bodyBytes))
           .timeout(const Duration(seconds: 45));
       if (res.statusCode == 401) throw const DriveUnauthorizedException();
       if (res.statusCode >= 200 && res.statusCode < 300) return true;
@@ -227,10 +247,10 @@ class SyncEngine {
         '${utf8.decode(bodyBytes)}\r\n'
         '--$boundary--';
     final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files', {'uploadType': 'multipart'});
-    final res = await http
-        .post(uri,
-            headers: {..._auth(accessToken), 'Content-Type': 'multipart/related; boundary=$boundary'},
-            body: utf8.encode(body))
+    final headers = {..._auth(accessToken), 'Content-Type': 'multipart/related; boundary=$boundary'};
+    final res = await (client != null
+            ? client.post(uri, headers: headers, body: utf8.encode(body))
+            : http.post(uri, headers: headers, body: utf8.encode(body)))
         .timeout(const Duration(seconds: 45));
     if (res.statusCode == 401) throw const DriveUnauthorizedException();
     if (res.statusCode >= 200 && res.statusCode < 300) {

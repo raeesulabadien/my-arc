@@ -16,7 +16,7 @@ import '../widgets/voice_notes_bar.dart';
 
 enum _NotesFilter { all, pinned, clips, archived }
 
-/// Opens the full Rich Markdown & Readwise-style Note Editor sheet.
+/// Opens the true full-screen Google Keep / Apple Notes-inspired Note Editor page.
 Future<void> showNoteEditorSheet(
   BuildContext context, {
   NoteItem? existing,
@@ -25,16 +25,16 @@ Future<void> showNoteEditorSheet(
   String initialSourceTitle = '',
   List<AttachmentItem> initialAttachments = const [],
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (_) => _NoteEditorSheet(
-      existing: existing,
-      startAsChecklist: startAsChecklist,
-      initialSourceUrl: initialSourceUrl,
-      initialSourceTitle: initialSourceTitle,
-      initialAttachments: initialAttachments,
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => _NoteEditorSheet(
+        existing: existing,
+        startAsChecklist: startAsChecklist,
+        initialSourceUrl: initialSourceUrl,
+        initialSourceTitle: initialSourceTitle,
+        initialAttachments: initialAttachments,
+      ),
     ),
   );
 }
@@ -109,10 +109,12 @@ class _NotesScreenState extends State<NotesScreen> {
         ? filtered.where((n) => !n.isPinned).toList()
         : filtered;
 
+    final isDesktop = MediaQuery.of(context).size.width >= 760;
+
     return ArcPageScroll(
       maxWidth: 960,
       children: [
-        // 1. Header
+        // 1. Header (omit duplicate New Note button on Phone where the FAB is the single primary add action)
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -138,18 +140,20 @@ class _NotesScreenState extends State<NotesScreen> {
                 size: 19,
               ),
             ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: () => showNoteEditorSheet(context),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('New Note'),
-              style: FilledButton.styleFrom(
-                backgroundColor: ArcColors.brandAzure,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            if (isDesktop) ...[
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: () => showNoteEditorSheet(context),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('New Note'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: ArcColors.brandAzure,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                ),
               ),
-            ),
+            ],
           ],
         ),
         const SizedBox(height: 18),
@@ -532,6 +536,81 @@ class _RichNoteCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Note Actions',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 18,
+                      color: theme.textTheme.bodySmall?.color,
+                    ),
+                    onSelected: (action) async {
+                      if (action == 'to_task') {
+                        final task = await state.convertNoteToTask(note);
+                        if (context.mounted) {
+                          ArcToast.show(
+                            context,
+                            'Added "${task.title}" to Tasks',
+                            icon: Icons.task_alt_rounded,
+                            accent: ArcColors.emerald,
+                          );
+                        }
+                      } else if (action == 'archive') {
+                        await state.toggleNoteArchive(note.id);
+                        if (context.mounted) {
+                          ArcToast.show(
+                            context,
+                            note.isArchived ? 'Restored to Notes' : 'Note archived',
+                            icon: Icons.archive_outlined,
+                          );
+                        }
+                      } else if (action == 'delete') {
+                        await state.deleteNote(note.id);
+                        if (context.mounted) {
+                          ArcToast.show(
+                            context,
+                            'Note deleted',
+                            icon: Icons.delete_outline_rounded,
+                            accent: ArcColors.coral,
+                          );
+                        }
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'to_task',
+                        child: Row(
+                          children: [
+                            Icon(Icons.add_task_rounded, size: 18, color: ArcColors.emerald),
+                            SizedBox(width: 10),
+                            Text('Convert to Task'),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'archive',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.archive_outlined, size: 18),
+                            const SizedBox(width: 10),
+                            Text(note.isArchived ? 'Unarchive' : 'Archive'),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(Icons.delete_outline_rounded,
+                                size: 18, color: ArcColors.coral),
+                            SizedBox(width: 10),
+                            Text('Delete'),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
 
@@ -632,81 +711,6 @@ class _RichNoteCard extends StatelessWidget {
                       ),
                     ),
                   ],
-                  const Spacer(),
-                  PopupMenuButton<String>(
-                    tooltip: 'Note Actions',
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      Icons.more_horiz_rounded,
-                      size: 18,
-                      color: theme.textTheme.bodySmall?.color,
-                    ),
-                    onSelected: (action) async {
-                      if (action == 'to_task') {
-                        final task = await state.convertNoteToTask(note);
-                        if (context.mounted) {
-                          ArcToast.show(
-                            context,
-                            'Added "${task.title}" to Tasks',
-                            icon: Icons.task_alt_rounded,
-                            accent: ArcColors.emerald,
-                          );
-                        }
-                      } else if (action == 'archive') {
-                        await state.toggleNoteArchive(note.id);
-                        if (context.mounted) {
-                          ArcToast.show(
-                            context,
-                            note.isArchived ? 'Restored to Notes' : 'Note archived',
-                            icon: Icons.archive_outlined,
-                          );
-                        }
-                      } else if (action == 'delete') {
-                        await state.deleteNote(note.id);
-                        if (context.mounted) {
-                          ArcToast.show(
-                            context,
-                            'Note deleted',
-                            icon: Icons.delete_outline_rounded,
-                            accent: ArcColors.coral,
-                          );
-                        }
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(
-                        value: 'to_task',
-                        child: Row(
-                          children: [
-                            Icon(Icons.add_task_rounded, size: 18, color: ArcColors.emerald),
-                            SizedBox(width: 10),
-                            Text('Convert to Task'),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'archive',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.archive_outlined, size: 18),
-                            const SizedBox(width: 10),
-                            Text(note.isArchived ? 'Unarchive' : 'Archive'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.delete_outline_rounded,
-                                size: 18, color: ArcColors.coral),
-                            SizedBox(width: 10),
-                            Text('Delete'),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ],
@@ -995,6 +999,8 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
   late List<AttachmentItem> _attachments;
   late List<JournalVoiceNote> _voiceNotes;
   bool _previewMode = false;
+  bool _showFormatBar = false;
+  bool _showMetaDrawer = false;
 
   @override
   void initState() {
@@ -1019,7 +1025,11 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
           : (widget.initialSourceUrl.isNotEmpty ? 'clip, readwise' : ''),
     );
     _colorKey = ex?.colorKey ?? 'default';
-    _project = ex?.project ?? state.selectedProjectFilter ?? 'personal';
+    final activeProjContext = state.destination == AppDestination.tasks &&
+            state.tasksHubScope == TasksHubScope.projects
+        ? state.selectedProjectFilter
+        : null;
+    _project = ex?.project ?? activeProjContext ?? 'personal';
     _isPinned = ex?.isPinned ?? false;
     _attachments = List<AttachmentItem>.from(
       ex?.attachments ?? widget.initialAttachments,
@@ -1106,151 +1116,227 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final accent = NoteItem.accentForKey(_colorKey);
+    final bgTint = _colorKey == 'default'
+        ? theme.scaffoldBackgroundColor
+        : Color.alphaBlend(
+            accent.withValues(
+              alpha: theme.brightness == Brightness.dark ? 0.08 : 0.05,
+            ),
+            theme.scaffoldBackgroundColor,
+          );
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 680),
-          child: Container(
-            margin: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: theme.colorScheme.outline),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  blurRadius: 28,
-                  offset: const Offset(0, 12),
+    return Scaffold(
+      backgroundColor: bgTint,
+      appBar: AppBar(
+        backgroundColor: bgTint,
+        leading: IconButton(
+          onPressed: _save,
+          tooltip: 'Save & Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        actions: [
+          IconButton(
+            onPressed: () => setState(() => _isPinned = !_isPinned),
+            tooltip: _isPinned ? 'Unpin' : 'Pin Note',
+            icon: Icon(
+              _isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              size: 20,
+              color: _isPinned ? ArcColors.amber : null,
+            ),
+          ),
+          IconButton(
+            onPressed: () => setState(() => _previewMode = !_previewMode),
+            tooltip: _previewMode ? 'Edit Markdown' : 'Preview',
+            icon: Icon(
+              _previewMode
+                  ? Icons.edit_outlined
+                  : Icons.visibility_outlined,
+              size: 20,
+              color: _previewMode ? ArcColors.brandSky : null,
+            ),
+          ),
+          if (widget.existing != null)
+            PopupMenuButton<String>(
+              tooltip: 'More Options',
+              onSelected: (v) async {
+                final nav = Navigator.of(context);
+                if (v == 'to_task') {
+                  final task = await state.convertNoteToTask(widget.existing!);
+                  nav.pop();
+                  if (context.mounted) {
+                    ArcToast.show(
+                      context,
+                      'Converted "${task.title}" to Task',
+                      icon: Icons.task_alt_rounded,
+                      accent: ArcColors.emerald,
+                    );
+                  }
+                } else if (v == 'archive') {
+                  await state.toggleNoteArchive(widget.existing!.id);
+                  nav.pop();
+                } else if (v == 'delete') {
+                  await state.deleteNote(widget.existing!.id);
+                  nav.pop();
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'to_task',
+                  child: Row(
+                    children: [
+                      Icon(Icons.add_task_rounded,
+                          size: 18, color: ArcColors.emerald),
+                      SizedBox(width: 10),
+                      Text('Convert to Task'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'archive',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.archive_outlined, size: 18),
+                      const SizedBox(width: 10),
+                      Text(widget.existing!.isArchived
+                          ? 'Unarchive'
+                          : 'Archive'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline_rounded,
+                          size: 18, color: ArcColors.coral),
+                      SizedBox(width: 10),
+                      Text('Delete'),
+                    ],
+                  ),
                 ),
               ],
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Top Bar
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
-                  child: Row(
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: TextButton(
+              onPressed: _save,
+              child: const Text(
+                'Save',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Distraction-free full-screen writing canvas
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(22, 8, 22, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.sticky_note_2_rounded, size: 20, color: accent),
-                      const SizedBox(width: 8),
-                      Text(
-                        widget.existing == null ? 'New Note / Clip' : 'Edit Note',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const Spacer(),
-                      SegmentedButton<bool>(
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Write')),
-                          ButtonSegment(value: true, label: Text('Preview')),
-                        ],
-                        selected: {_previewMode},
-                        onSelectionChanged: (s) => setState(() => _previewMode = s.first),
-                        style: const ButtonStyle(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        onPressed: () => setState(() => _isPinned = !_isPinned),
-                        tooltip: _isPinned ? 'Unpin' : 'Pin Note',
-                        icon: Icon(
-                          _isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                          size: 19,
-                          color: _isPinned ? ArcColors.amber : null,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Rich Formatting Toolbar
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      _FormatBtn(
-                        label: 'H1',
-                        onTap: () => _insertMarkdown('# ', lineStart: true),
-                      ),
-                      _FormatBtn(
-                        label: 'H2',
-                        onTap: () => _insertMarkdown('## ', lineStart: true),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.format_bold_rounded,
-                        tooltip: 'Bold',
-                        onTap: () => _insertMarkdown('**', suffix: '**'),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.format_italic_rounded,
-                        tooltip: 'Italic',
-                        onTap: () => _insertMarkdown('*', suffix: '*'),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.checklist_rounded,
-                        tooltip: 'Checklist item',
-                        onTap: () => _insertMarkdown('- [ ] ', lineStart: true),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.format_list_bulleted_rounded,
-                        tooltip: 'Bullet',
-                        onTap: () => _insertMarkdown('- ', lineStart: true),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.format_quote_rounded,
-                        tooltip: 'Readwise Quote Highlight',
-                        onTap: () => _insertMarkdown('> ', lineStart: true),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.code_rounded,
-                        tooltip: 'Inline Code',
-                        onTap: () => _insertMarkdown('`', suffix: '`'),
-                      ),
-                      _FormatBtn(
-                        icon: Icons.attach_file_rounded,
-                        tooltip: 'Attach PDF / File',
-                        onTap: () async {
-                          final picked =
-                              await FileUploadService.pickFile(context: context);
-                          if (picked != null && mounted) {
-                            setState(() => _attachments.add(picked));
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Divider(height: 1),
-
-                // Scrollable Editor Body
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          controller: _titleCtrl,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
+                      if (_urlCtrl.text.trim().isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: ArcColors.brandSky.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
                           ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.language_rounded,
+                                  size: 13, color: ArcColors.brandSky),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  FileUploadService.parseWebUrl(_urlCtrl.text)
+                                          .domain
+                                          .isNotEmpty
+                                      ? FileUploadService.parseWebUrl(
+                                              _urlCtrl.text)
+                                          .domain
+                                      : _urlCtrl.text.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: ArcColors.brandSky,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      TextField(
+                        controller: _titleCtrl,
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Title',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      if (_previewMode)
+                        Container(
+                          width: double.infinity,
+                          constraints: const BoxConstraints(minHeight: 240),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: _bodyCtrl.text.trim().isEmpty
+                              ? Text(
+                                  'Nothing written yet — tap Edit to write.',
+                                  style: theme.textTheme.bodySmall,
+                                )
+                              : RichMarkdownBlockView(
+                                  markdown: _bodyCtrl.text,
+                                  accent: accent,
+                                  onToggleChecklist: (lineIdx) {
+                                    final lines = _bodyCtrl.text.split('\n');
+                                    if (lineIdx < 0 || lineIdx >= lines.length) {
+                                      return;
+                                    }
+                                    final t = lines[lineIdx].trimLeft();
+                                    if (t.startsWith('- [ ]')) {
+                                      lines[lineIdx] = lines[lineIdx]
+                                          .replaceFirst('- [ ]', '- [x]');
+                                    } else if (t.startsWith('- [x]') ||
+                                        t.startsWith('- [X]')) {
+                                      lines[lineIdx] = lines[lineIdx]
+                                          .replaceFirst(
+                                              RegExp(r'- \[[xX]\]'), '- [ ]');
+                                    }
+                                    setState(() =>
+                                        _bodyCtrl.text = lines.join('\n'));
+                                  },
+                                ),
+                        )
+                      else
+                        TextField(
+                          controller: _bodyCtrl,
+                          minLines: 12,
+                          maxLines: null,
+                          style: theme.textTheme.bodyLarge
+                              ?.copyWith(fontSize: 16, height: 1.58),
                           decoration: const InputDecoration(
-                            hintText: 'Title',
+                            hintText:
+                                'Start writing... Use # Heading, - [ ] checklist, > quote, or **bold**',
                             border: InputBorder.none,
                             enabledBorder: InputBorder.none,
                             focusedBorder: InputBorder.none,
@@ -1258,101 +1344,55 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
                             contentPadding: EdgeInsets.zero,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        if (_previewMode)
-                          Container(
-                            width: double.infinity,
-                            constraints: const BoxConstraints(minHeight: 140),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.onSurface.withValues(alpha: 0.03),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: _bodyCtrl.text.trim().isEmpty
-                                ? Text(
-                                    'Nothing written yet — switch to Write to type.',
-                                    style: theme.textTheme.bodySmall,
-                                  )
-                                : RichMarkdownBlockView(
-                                    markdown: _bodyCtrl.text,
-                                    accent: accent,
-                                    onToggleChecklist: (lineIdx) {
-                                      final lines = _bodyCtrl.text.split('\n');
-                                      if (lineIdx < 0 || lineIdx >= lines.length) return;
-                                      final t = lines[lineIdx].trimLeft();
-                                      if (t.startsWith('- [ ]')) {
-                                        lines[lineIdx] =
-                                            lines[lineIdx].replaceFirst('- [ ]', '- [x]');
-                                      } else if (t.startsWith('- [x]') ||
-                                          t.startsWith('- [X]')) {
-                                        lines[lineIdx] = lines[lineIdx]
-                                            .replaceFirst(RegExp(r'- \[[xX]\]'), '- [ ]');
-                                      }
-                                      setState(() => _bodyCtrl.text = lines.join('\n'));
-                                    },
-                                  ),
-                          )
-                        else
-                          TextField(
-                            controller: _bodyCtrl,
-                            minLines: 6,
-                            maxLines: 14,
-                            style: theme.textTheme.bodyLarge?.copyWith(height: 1.48),
-                            decoration: const InputDecoration(
-                              hintText:
-                                  'Write your note... Use # Heading, - [ ] checklist, > quote highlight, or **bold**',
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              filled: false,
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                        const SizedBox(height: 14),
-
-                        // Web Clip URL Field
-                        TextField(
-                          controller: _urlCtrl,
-                          style: theme.textTheme.bodySmall,
-                          decoration: const InputDecoration(
-                            hintText: 'Web Clip Source URL (optional, e.g. https://...)',
-                            prefixIcon: Icon(Icons.link_rounded, size: 18),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-
-                        // Tags Field
-                        TextField(
-                          controller: _tagsCtrl,
-                          style: theme.textTheme.bodySmall,
-                          decoration: const InputDecoration(
-                            hintText: 'Tags separated by commas (e.g. idea, readwise, book)',
-                            prefixIcon: Icon(Icons.tag_rounded, size: 18),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // Voice Notes Bar
+                      if (_voiceNotes.isNotEmpty) ...[
+                        const SizedBox(height: 16),
                         VoiceNotesBar(
                           voiceNotes: _voiceNotes,
                           compact: true,
                           onChanged: (v) => setState(() => _voiceNotes = v),
                         ),
-
-                        if (_attachments.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          AttachmentChips(
-                            attachments: _attachments,
-                            onRemove: (id) => setState(
-                              () => _attachments.removeWhere((a) => a.id == id),
-                            ),
-                          ),
-                        ],
-
+                      ],
+                      if (_attachments.isNotEmpty) ...[
                         const SizedBox(height: 14),
-                        // Color Palette + Project Picker
+                        AttachmentChips(
+                          attachments: _attachments,
+                          onRemove: (id) => setState(() => _attachments
+                              .removeWhere((a) => a.id == id)),
+                        ),
+                      ],
+                      // Progressively disclosed details (URL, Tags, Project, Voice)
+                      if (_showMetaDrawer) ...[
+                        const SizedBox(height: 20),
+                        const Divider(),
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: _urlCtrl,
+                          onChanged: (_) => setState(() {}),
+                          style: theme.textTheme.bodySmall,
+                          decoration: const InputDecoration(
+                            hintText: 'Web Clip URL (https://...)',
+                            prefixIcon: Icon(Icons.link_rounded, size: 18),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _tagsCtrl,
+                          style: theme.textTheme.bodySmall,
+                          decoration: const InputDecoration(
+                            hintText: 'Tags (e.g. idea, readwise, book)',
+                            prefixIcon: Icon(Icons.tag_rounded, size: 18),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        if (_voiceNotes.isEmpty)
+                          VoiceNotesBar(
+                            voiceNotes: _voiceNotes,
+                            compact: true,
+                            onChanged: (v) => setState(() => _voiceNotes = v),
+                          ),
+                        const SizedBox(height: 12),
                         Wrap(
                           spacing: 12,
                           runSpacing: 10,
@@ -1363,7 +1403,8 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
                               children: NoteItem.colorKeys.map((k) {
                                 final sel = _colorKey == k;
                                 final swatch = k == 'default'
-                                    ? theme.colorScheme.onSurface.withValues(alpha: 0.25)
+                                    ? theme.colorScheme.onSurface
+                                        .withValues(alpha: 0.25)
                                     : NoteItem.accentForKey(k);
                                 return GestureDetector(
                                   onTap: () => setState(() => _colorKey = k),
@@ -1376,7 +1417,8 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
                                       shape: BoxShape.circle,
                                       border: sel
                                           ? Border.all(
-                                              color: theme.colorScheme.onSurface,
+                                              color:
+                                                  theme.colorScheme.onSurface,
                                               width: 2.3,
                                             )
                                           : null,
@@ -1387,7 +1429,8 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
                             ),
                             DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
-                                value: state.projects.any((p) => p.id == _project)
+                                value: state.projects
+                                        .any((p) => p.id == _project)
                                     ? _project
                                     : state.projects.first.id,
                                 isDense: true,
@@ -1414,64 +1457,131 @@ class _NoteEditorSheetState extends State<_NoteEditorSheet> {
                           ],
                         ),
                       ],
-                    ),
-                  ),
-                ),
-
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                  child: Row(
-                    children: [
-                      if (widget.existing != null) ...[
-                        TextButton.icon(
-                          onPressed: () async {
-                            final nav = Navigator.of(context);
-                            final task = await state.convertNoteToTask(widget.existing!);
-                            nav.pop();
-                            if (context.mounted) {
-                              ArcToast.show(
-                                context,
-                                'Converted "${task.title}" to Task',
-                                icon: Icons.task_alt_rounded,
-                                accent: ArcColors.emerald,
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.add_task_rounded, size: 17),
-                          label: const Text('To Task'),
-                        ),
-                        IconButton(
-                          onPressed: () async {
-                            final nav = Navigator.of(context);
-                            await state.deleteNote(widget.existing!.id);
-                            nav.pop();
-                          },
-                          tooltip: 'Delete Note',
-                          icon: const Icon(Icons.delete_outline_rounded,
-                              size: 19, color: ArcColors.coral),
-                        ),
-                      ],
-                      const Spacer(),
-                      FilledButton.icon(
-                        onPressed: _save,
-                        icon: const Icon(Icons.check_rounded, size: 17),
-                        label: const Text('Save Note'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ArcColors.brandAzure,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
-        ),
+
+          // Collapsible Markdown Formatting Bar (toggled by Aa)
+          if (_showFormatBar)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                border: Border(
+                  top: BorderSide(color: theme.colorScheme.outline),
+                ),
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _FormatBtn(
+                      label: 'H1',
+                      onTap: () => _insertMarkdown('# ', lineStart: true),
+                    ),
+                    _FormatBtn(
+                      label: 'H2',
+                      onTap: () => _insertMarkdown('## ', lineStart: true),
+                    ),
+                    _FormatBtn(
+                      icon: Icons.format_bold_rounded,
+                      tooltip: 'Bold',
+                      onTap: () => _insertMarkdown('**', suffix: '**'),
+                    ),
+                    _FormatBtn(
+                      icon: Icons.format_italic_rounded,
+                      tooltip: 'Italic',
+                      onTap: () => _insertMarkdown('*', suffix: '*'),
+                    ),
+                    _FormatBtn(
+                      icon: Icons.checklist_rounded,
+                      tooltip: 'Checklist',
+                      onTap: () => _insertMarkdown('- [ ] ', lineStart: true),
+                    ),
+                    _FormatBtn(
+                      icon: Icons.format_list_bulleted_rounded,
+                      tooltip: 'Bullet',
+                      onTap: () => _insertMarkdown('- ', lineStart: true),
+                    ),
+                    _FormatBtn(
+                      icon: Icons.format_quote_rounded,
+                      tooltip: 'Quote',
+                      onTap: () => _insertMarkdown('> ', lineStart: true),
+                    ),
+                    _FormatBtn(
+                      icon: Icons.code_rounded,
+                      tooltip: 'Code',
+                      onTap: () => _insertMarkdown('`', suffix: '`'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          // Single Quiet Keep-Style Bottom Utility Bar
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: bgTint,
+                border: Border(
+                  top: BorderSide(
+                    color: theme.colorScheme.outline.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () async {
+                      final picked =
+                          await FileUploadService.pickFile(context: context);
+                      if (picked != null && mounted) {
+                        setState(() => _attachments.add(picked));
+                      }
+                    },
+                    tooltip: 'Attach File / PDF / Image',
+                    icon: const Icon(Icons.add_box_outlined, size: 21),
+                  ),
+                  IconButton(
+                    onPressed: () =>
+                        setState(() => _showFormatBar = !_showFormatBar),
+                    tooltip: 'Formatting Toolbar (Aa)',
+                    icon: Icon(
+                      Icons.text_fields_rounded,
+                      size: 21,
+                      color: _showFormatBar ? ArcColors.brandSky : null,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () =>
+                        setState(() => _showMetaDrawer = !_showMetaDrawer),
+                    tooltip: 'Tags, URL, Color & Voice',
+                    icon: Icon(
+                      Icons.palette_outlined,
+                      size: 20,
+                      color: _showMetaDrawer ? ArcColors.brandSky : null,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '#${state.projectLabel(_project)}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: state.projectColor(_project),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -93,8 +93,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
 
+    final isWideDesktop = MediaQuery.of(context).size.width >= 900;
+
     return ArcPageScroll(
-      maxWidth: _viewMode == CalendarViewMode.week ? 1020 : 820,
+      maxWidth: (_viewMode == CalendarViewMode.week ||
+              (_viewMode == CalendarViewMode.month && isWideDesktop))
+          ? 1080
+          : 820,
       children: [
         // Top Header + View Switcher (Month | Week | Day)
         Wrap(
@@ -110,6 +115,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 Text(_headerTitle(), style: theme.textTheme.headlineMedium),
                 IconButton(
                   onPressed: () => _navigate(-1),
+                  tooltip: 'Previous',
                   icon: const Icon(Icons.chevron_left_rounded),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -120,6 +126,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 ),
                 IconButton(
                   onPressed: () => _navigate(1),
+                  tooltip: 'Next',
                   icon: const Icon(Icons.chevron_right_rounded),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -170,17 +177,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
-  // ==================== 1. MONTH VIEW ====================
+  // ==================== 1. MONTH VIEW (Side-by-side on Desktop so Agenda is above the fold!) ====================
 
   Widget _buildMonthView(BuildContext context, AppState state) {
     final theme = Theme.of(context);
-    final dayEvents = state.eventsForDay(_selectedDay);
-    final dayTasks = state.tasksForDay(_selectedDay);
+    final isWideDesktop = MediaQuery.of(context).size.width >= 900;
+    final dayEvents = state.eventsForDay(_selectedDay, applyFilter: false);
+    final dayTasks = state.tasksForDay(_selectedDay, applyFilter: false);
     final daySessions = state.focusSessionsForDay(_selectedDay);
     final prayers = state.prayerTimes;
 
-    return Column(
-      key: const ValueKey('month_view'),
+    final monthCard = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ArcSectionCard(
@@ -210,9 +217,45 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 16),
+        Text('PRAYER SCHEDULE', style: theme.textTheme.labelMedium),
+        const SizedBox(height: 8),
+        ArcSectionCard(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          child: Row(
+            children: prayers.entries.map((entry) {
+              return Expanded(
+                child: Column(
+                  children: [
+                    Text(
+                      entry.key,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: ArcColors.emerald,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        ArcTimeFormat.fromHHmm(entry.value),
+                        maxLines: 1,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    );
 
-        // Selected Day Header
+    final agendaColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         Row(
           children: [
             Expanded(
@@ -256,41 +299,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ),
         const SizedBox(height: 16),
 
-        // Custom Prayer Times Strip (12-hour format!)
-        Text('PRAYER SCHEDULE', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 8),
-        ArcSectionCard(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: prayers.entries.map((entry) {
-              return Expanded(
-                child: Column(
-                  children: [
-                    Text(
-                      entry.key,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: ArcColors.emerald,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        ArcTimeFormat.fromHHmm(entry.value),
-                        maxLines: 1,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 20),
-
         Text('EVENTS (${dayEvents.length})', style: theme.textTheme.labelMedium),
         const SizedBox(height: 8),
         if (dayEvents.isEmpty)
@@ -314,7 +322,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               }).toList(),
             ),
           ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
 
         Text('TASKS (${dayTasks.length})', style: theme.textTheme.labelMedium),
         const SizedBox(height: 8),
@@ -341,7 +349,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           ),
 
         if (daySessions.isNotEmpty) ...[
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           Text('FOCUS LOGGED (${daySessions.length})', style: theme.textTheme.labelMedium),
           const SizedBox(height: 8),
           ArcSectionCard(
@@ -386,6 +394,28 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
           ),
         ],
+      ],
+    );
+
+    if (isWideDesktop) {
+      return Row(
+        key: const ValueKey('month_view_desktop'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 380, child: monthCard),
+          const SizedBox(width: 24),
+          Expanded(child: agendaColumn),
+        ],
+      );
+    }
+
+    return Column(
+      key: const ValueKey('month_view_mobile'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        monthCard,
+        const SizedBox(height: 22),
+        agendaColumn,
       ],
     );
   }
@@ -496,8 +526,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   ),
                   // 7 Day Columns
                   ...weekDays.map((day) {
-                    final events = state.eventsForDay(day);
-                    final tasks = state.tasksForDay(day)
+                    final events = state.eventsForDay(day, applyFilter: false);
+                    final tasks = state.tasksForDay(day, applyFilter: false)
                         .where((t) => t.dueTimeMinutes != null)
                         .toList();
                     return Expanded(
@@ -653,8 +683,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Widget _buildDayView(BuildContext context, AppState state) {
     final theme = Theme.of(context);
-    final dayEvents = state.eventsForDay(_selectedDay);
-    final allDayTasks = state.tasksForDay(_selectedDay);
+    final dayEvents = state.eventsForDay(_selectedDay, applyFilter: false);
+    final allDayTasks = state.tasksForDay(_selectedDay, applyFilter: false);
     final timedTasks = allDayTasks.where((t) => t.dueTimeMinutes != null).toList();
     final untimedTasks = allDayTasks.where((t) => t.dueTimeMinutes == null).toList();
     final now = DateTime.now();
@@ -977,14 +1007,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
+    final scaledDayHeight = MediaQuery.textScalerOf(context).scale(14);
+    final cellExtent = (scaledDayHeight + 24).clamp(40.0, 64.0);
+
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 7,
         mainAxisSpacing: 6,
         crossAxisSpacing: 6,
-        childAspectRatio: 1.25,
+        mainAxisExtent: cellExtent,
       ),
       itemCount: totalCells,
       itemBuilder: (context, index) {

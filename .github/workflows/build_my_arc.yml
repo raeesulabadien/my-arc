@@ -13,8 +13,14 @@ jobs:
     name: Build Slim Signed Android APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (SHA-256 compatible)
-        run: git clone --depth 1 --branch main "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - name: Checkout exact triggering commit (SHA-256 compatible)
+        shell: bash
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
       - uses: actions/setup-java@v5
         with:
           distribution: zulu
@@ -24,7 +30,7 @@ jobs:
           channel: stable
           cache: true
       - name: Cache Gradle & Android NDK
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.gradle/caches
@@ -36,13 +42,20 @@ jobs:
       - run: flutter pub get
       - run: dart analyze lib test
       - run: flutter test
-      - name: Restore Android release keystore
+      - name: Restore Android release keystore (fail-fast if missing)
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/release.jks
-            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.jks\n' "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" "${{ secrets.ANDROID_KEY_PASSWORD }}" "${{ secrets.ANDROID_KEY_ALIAS }}" > android/key.properties
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::error::Android release signing secrets are incomplete (require ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS). Failing job to prevent uploading debug-signed APKs as release artifacts."
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.jks\n' "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > android/key.properties
       - name: Build R8-Shrunk Split-ABI Android APKs (arm64 + armv7)
         shell: bash
         run: |
@@ -51,11 +64,11 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/android_release/My-Arc-Android-arm64.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk build/android_release/My-Arc-Android-armv7.apk
           ls -lh build/android_release/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: My-Arc-Android-arm64-APK
           path: build/android_release/My-Arc-Android-arm64.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: My-Arc-Android-32bit-armv7-APK
           path: build/android_release/My-Arc-Android-armv7.apk
@@ -64,8 +77,14 @@ jobs:
     name: Build Fedora Linux (.rpm & Portable)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (SHA-256 compatible)
-        run: git clone --depth 1 --branch main "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - name: Checkout exact triggering commit (SHA-256 compatible)
+        shell: bash
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
       - name: Install Linux GTK & RPM build dependencies
         run: |
           sudo apt-get update
@@ -75,35 +94,48 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build linux --release --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }} --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+      - name: Build Linux release (OAuth-unconfigured CI artifact; no secret embedded)
+        run: flutter build linux --release
       - name: Package Fedora Linux RPM & Tarball
         shell: bash
         run: |
           sed -i 's/\r$//' linux/packaging/build_rpm.sh linux/install_fedora.sh
           chmod +x linux/packaging/build_rpm.sh linux/install_fedora.sh
           bash linux/packaging/build_rpm.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Fedora-Linux-RPM
+          name: My-Arc-Fedora-Linux-RPM-OAuth-Unconfigured
           path: build/linux_packages/My-Arc-Fedora-x86_64.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Linux-Portable-Tarball
+          name: My-Arc-Linux-Portable-Tarball-OAuth-Unconfigured
           path: build/linux_packages/My-Arc-Linux-x64.tar.gz
 
   build_windows:
     name: Build Windows Setup Installer (.exe)
     runs-on: windows-latest
     steps:
-      - name: Checkout repository (SHA-256 compatible)
+      - name: Checkout exact triggering commit (SHA-256 compatible)
         shell: pwsh
-        run: git clone --depth 1 --branch main "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git init --object-format=sha256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git fetch --depth 1 origin "${{ github.sha }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build windows --release --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }} --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+      - name: Build Windows release (OAuth-unconfigured CI artifact; no secret embedded)
+        shell: pwsh
+        run: flutter build windows --release
       - name: Compile Windows Installer with Inno Setup
         shell: pwsh
         run: |
@@ -111,11 +143,11 @@ jobs:
           $iscc = if ($cmd) { $cmd.Source } else { "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not found at $iscc" }
           & $iscc "windows\packaging\my_arc_installer.iss"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Windows-Setup-Installer
+          name: My-Arc-Windows-Setup-Installer-OAuth-Unconfigured
           path: build/windows_installer/My-Arc-Windows-Setup.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: My-Arc-Windows-Portable
+          name: My-Arc-Windows-Portable-OAuth-Unconfigured
           path: build/windows/x64/runner/Release/

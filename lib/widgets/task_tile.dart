@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../models/focus_session.dart';
+
 import '../models/task_item.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -9,21 +9,26 @@ import 'arc_toast.dart';
 import 'attachment_chips.dart';
 import 'item_detail_sheet.dart';
 
-/// Clean, tactile Todoist × Things 3 task row with priority-tinted checkbox,
-/// inline subtask counter, voice/doc badges, and 1-tap Undo toast.
+/// Flat, accessible Todoist-inspired task row:
+/// - One crisp 44x44 accessible circular completion control
+/// - Clear title (handles long titles & large text scaling without overflow)
+/// - Useful date/priority/recurrence/#project metadata only; tap row to open details
 class TaskTile extends StatelessWidget {
   final TaskItem task;
   final bool emphasizeHighlight;
+  final bool showDateBadge;
 
   const TaskTile({
     super.key,
     required this.task,
     this.emphasizeHighlight = false,
+    this.showDateBadge = false,
   });
 
   String _formatNextDue(DateTime nextDue) {
     final now = DateTime.now();
-    final tomorrow = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+    final tomorrow =
+        DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
     if (nextDue.year == tomorrow.year &&
         nextDue.month == tomorrow.month &&
         nextDue.day == tomorrow.day) {
@@ -46,12 +51,14 @@ class TaskTile extends StatelessWidget {
     if (!context.mounted) return;
     if (res.completed) {
       final msg = res.nextDueDate != null
-          ? 'Done · Repeats ${_formatNextDue(res.nextDueDate!)}'
+          ? 'Occurrence done · Next scheduled ${_formatNextDue(res.nextDueDate!)}'
           : 'Completed';
       ArcToast.show(
         context,
         msg,
-        icon: res.nextDueDate != null ? Icons.repeat_rounded : Icons.check_circle_rounded,
+        icon: res.nextDueDate != null
+            ? Icons.repeat_rounded
+            : Icons.check_circle_rounded,
         accent: ArcColors.emerald,
         actionLabel: 'Undo',
         onAction: () => state.undoTaskCompletion(
@@ -69,6 +76,19 @@ class TaskTile extends StatelessWidget {
     final projColor = state.projectColor(task.project);
     final projLabel = state.projectLabel(task.project);
     final checkColor = _priorityColor(task.priority, projColor);
+    final muted = theme.textTheme.bodySmall?.color;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final isOverdue =
+        !task.isCompleted && task.dueDate != null && task.isBeforeDay(today);
+    final dateText = task.dueDate == null
+        ? null
+        : (task.isDueOn(today)
+            ? 'Today'
+            : (task.isDueOn(today.add(const Duration(days: 1)))
+                ? 'Tomorrow'
+                : DateFormat('MMM d').format(task.dueDate!)));
 
     return Dismissible(
       key: ValueKey(task.id),
@@ -76,74 +96,93 @@ class TaskTile extends StatelessWidget {
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 22),
-        color: ArcColors.coral.withValues(alpha: 0.16),
-        child: const Icon(Icons.delete_outline_rounded, color: ArcColors.coral, size: 22),
+        color: ArcColors.coral.withValues(alpha: 0.14),
+        child: const Icon(Icons.delete_outline_rounded,
+            color: ArcColors.coral, size: 21),
       ),
       onDismissed: (_) => state.deleteTask(task.id),
-      child: Material(
-        color: emphasizeHighlight
-            ? ArcColors.amber.withValues(alpha: theme.brightness == Brightness.dark ? 0.05 : 0.045)
-            : Colors.transparent,
-        child: InkWell(
-          onTap: () => showTaskDetailSheet(context, task),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Priority-tinted tactile checkbox
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+      child: InkWell(
+        onTap: () => showTaskDetailSheet(context, task),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 6, 14, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Accessible 44x44 circular completion target
+                  Semantics(
+                    button: true,
+                    checked: task.isCompleted,
+                    label: task.isCompleted
+                        ? 'Mark ${task.title} incomplete'
+                        : 'Complete ${task.title}',
+                    child: InkResponse(
                       onTap: () => _handleToggle(context, state),
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 14, top: 2, bottom: 2),
-                        child: AnimatedContainer(
-                          duration: state.animDuration(const Duration(milliseconds: 180)),
-                          curve: Curves.easeOutBack,
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: task.isCompleted
-                                ? checkColor
-                                : (task.priority <= 2
-                                    ? checkColor.withValues(alpha: 0.11)
-                                    : Colors.transparent),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
+                      radius: 22,
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: state
+                                .animDuration(const Duration(milliseconds: 160)),
+                            curve: Curves.easeOutBack,
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
                               color: task.isCompleted
                                   ? checkColor
-                                  : checkColor.withValues(alpha: 0.8),
-                              width: task.priority <= 2 ? 2.1 : 1.85,
+                                  : (task.priority <= 2
+                                      ? checkColor.withValues(alpha: 0.10)
+                                      : Colors.transparent),
+                              border: Border.all(
+                                color: task.isCompleted
+                                    ? checkColor
+                                    : checkColor.withValues(alpha: 0.85),
+                                width: task.priority <= 2 ? 2.0 : 1.7,
+                              ),
                             ),
-                          ),
-                          child: AnimatedScale(
-                            scale: task.isCompleted ? 1.0 : 0.0,
-                            duration: state.animDuration(const Duration(milliseconds: 160)),
-                            child: const Icon(
-                              Icons.check_rounded,
-                              size: 16,
-                              color: Colors.white,
+                            child: AnimatedScale(
+                              scale: task.isCompleted ? 1.0 : 0.0,
+                              duration: state.animDuration(
+                                  const Duration(milliseconds: 140)),
+                              child: const Icon(
+                                Icons.check_rounded,
+                                size: 14,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
+                  ),
 
-                    // Title & clean metadata
-                    Expanded(
+                  // Title & concise metadata (gracefully wraps on long titles & large text)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 10),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             task.title,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodyLarge?.copyWith(
-                              fontWeight: emphasizeHighlight ? FontWeight.w600 : FontWeight.w500,
-                              decoration: task.isCompleted ? TextDecoration.lineThrough : null,
+                              fontSize: 15,
+                              fontWeight: emphasizeHighlight
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              height: 1.32,
+                              decoration: task.isCompleted
+                                  ? TextDecoration.lineThrough
+                                  : null,
                               color: task.isCompleted
-                                  ? theme.textTheme.bodySmall?.color
+                                  ? muted
                                   : theme.textTheme.bodyLarge?.color,
                             ),
                           ),
@@ -158,18 +197,64 @@ class TaskTile extends StatelessWidget {
                                   'P${task.priority}',
                                   style: TextStyle(
                                     fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
+                                    fontWeight: FontWeight.w700,
                                     color: checkColor,
                                   ),
+                                ),
+                              if ((showDateBadge || isOverdue) &&
+                                  dateText != null)
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.calendar_today_rounded,
+                                      size: 11.5,
+                                      color: isOverdue ? ArcColors.coral : muted,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      dateText,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: isOverdue
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: isOverdue ? ArcColors.coral : muted,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               if (task.formattedTime != null)
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.schedule_rounded,
-                                        size: 13, color: theme.textTheme.bodySmall?.color),
-                                    const SizedBox(width: 4),
-                                    Text(task.formattedTime!, style: theme.textTheme.bodySmall),
+                                        size: 12.5, color: muted),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      task.formattedTime!,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              if (task.recurrence != TaskRecurrence.none)
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.repeat_rounded,
+                                        size: 12.5,
+                                        color: ArcColors.emerald
+                                            .withValues(alpha: 0.9)),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      task.recurrenceLabel,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: ArcColors.emerald
+                                            .withValues(alpha: 0.9),
+                                      ),
+                                    ),
                                   ],
                                 ),
                               if (task.subtasks.isNotEmpty)
@@ -177,11 +262,12 @@ class TaskTile extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.checklist_rounded,
-                                        size: 13.5, color: theme.textTheme.bodySmall?.color),
+                                        size: 13, color: muted),
                                     const SizedBox(width: 3),
                                     Text(
                                       '${task.completedSubtasksCount}/${task.subtasks.length}',
-                                      style: theme.textTheme.bodySmall,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(fontSize: 12),
                                     ),
                                   ],
                                 ),
@@ -190,110 +276,52 @@ class TaskTile extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     const Icon(Icons.mic_none_rounded,
-                                        size: 13.5, color: ArcColors.violet),
+                                        size: 13, color: ArcColors.violet),
                                     const SizedBox(width: 2),
                                     Text(
                                       '${task.voiceNotes.length}',
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(color: ArcColors.violet),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: ArcColors.violet,
+                                      ),
                                     ),
                                   ],
                                 ),
-                              if (task.recurrence != TaskRecurrence.none)
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.repeat_rounded,
-                                        size: 13, color: ArcColors.emerald),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      task.recurrenceLabel,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(color: ArcColors.emerald),
-                                    ),
-                                  ],
+                              Text(
+                                '#$projLabel',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: projColor.withValues(alpha: 0.9),
                                 ),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: BoxDecoration(
-                                      color: projColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(projLabel, style: theme.textTheme.bodySmall),
-                                ],
                               ),
                             ],
                           ),
                         ],
                       ),
                     ),
-
-                    if (!task.isCompleted) ...[
-                      const SizedBox(width: 6),
-                      Tooltip(
-                        message: 'Just 5 minutes — start momentum timer',
-                        child: InkWell(
-                          onTap: () => state.startFocusTimer(
-                            task: task,
-                            mode: FocusMode.fiveMin,
-                          ),
-                          borderRadius: BorderRadius.circular(9),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
-                            decoration: BoxDecoration(
-                              color: ArcColors.amber.withValues(alpha: 0.13),
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.bolt_rounded, size: 14, color: ArcColors.amber),
-                                SizedBox(width: 2),
-                                Text(
-                                  '5m',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: ArcColors.amber,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      IconButton(
-                        onPressed: () => state.toggleHighlight(task.id),
-                        iconSize: 20,
-                        visualDensity: VisualDensity.compact,
-                        tooltip: task.isHighlight ? 'Remove Highlight' : 'Pin as Daily Highlight',
-                        icon: Icon(
-                          task.isHighlight ? Icons.star_rounded : Icons.star_outline_rounded,
-                          color: task.isHighlight
-                              ? ArcColors.amber
-                              : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.45),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-
-                if (task.attachments.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 38),
-                    child: AttachmentChips(attachments: task.attachments),
                   ),
+
+                  // Subtle star toggle for Daily Highlights (accessible target)
+                  if (!task.isCompleted && task.isHighlight)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10, left: 6),
+                      child: Icon(
+                        Icons.star_rounded,
+                        size: 16,
+                        color: ArcColors.amber.withValues(alpha: 0.9),
+                      ),
+                    ),
                 ],
+              ),
+              if (task.attachments.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.only(left: 44),
+                  child: AttachmentChips(attachments: task.attachments),
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ),

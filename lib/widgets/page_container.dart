@@ -16,12 +16,18 @@ class ArcPageScroll extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 760;
         final horizontalPad = constraints.maxWidth > maxWidth + 48
             ? (constraints.maxWidth - maxWidth) / 2
             : 18.0;
         return ListView(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-          padding: EdgeInsets.fromLTRB(horizontalPad, 20, horizontalPad, 100),
+          padding: EdgeInsets.fromLTRB(
+            horizontalPad,
+            isCompact ? 14 : 20,
+            horizontalPad,
+            isCompact ? 136 : 88,
+          ),
           children: children,
         );
       },
@@ -80,42 +86,66 @@ class ArcSectionHeader extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (icon != null) ...[
-            Icon(icon, size: 16, color: iconColor ?? theme.textTheme.labelMedium?.color),
-            const SizedBox(width: 7),
-          ],
-          Text(title, style: theme.textTheme.labelMedium),
-          if (count != null) ...[
-            const SizedBox(width: 7),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                '$count',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: theme.textTheme.bodySmall?.color,
+          Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    if (icon != null) ...[
+                      Icon(
+                        icon,
+                        size: 16,
+                        color: iconColor ?? theme.textTheme.labelMedium?.color,
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium,
+                      ),
+                    ),
+                    if (count != null) ...[
+                      const SizedBox(width: 7),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              theme.colorScheme.onSurface.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          '$count',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: theme.textTheme.bodySmall?.color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ),
-          ],
-          const SizedBox(width: 10),
-          Expanded(
-            child: Container(
-              height: 1,
-              color: theme.colorScheme.outline.withValues(alpha: 0.65),
-            ),
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ],
+            ],
           ),
-          if (trailing != null) ...[
-            const SizedBox(width: 8),
-            trailing!,
-          ],
+          const SizedBox(height: 6),
+          Container(
+            height: 1,
+            color: theme.colorScheme.outline.withValues(alpha: 0.45),
+          ),
         ],
       ),
     );

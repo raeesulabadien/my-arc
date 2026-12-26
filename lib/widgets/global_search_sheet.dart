@@ -51,26 +51,27 @@ class _GlobalSearchSheetState extends State<_GlobalSearchSheet> {
     Navigator.of(context).pop();
     switch (hit.kind) {
       case GlobalSearchKind.task:
-        state.setTab(0);
+        state.setDestination(
+          hit.task?.dueDate == null ? AppDestination.tasks : AppDestination.today,
+        );
         if (hit.task != null) {
           showTaskDetailSheet(context, hit.task!);
         }
         break;
       case GlobalSearchKind.note:
-        state.setTab(1);
+        state.setDestination(AppDestination.notes);
         if (widget.onOpenNote != null) {
           widget.onOpenNote!(hit.id);
         }
         break;
       case GlobalSearchKind.event:
-        state.setTab(2);
+        state.setDestination(AppDestination.calendar);
         if (hit.event != null) {
           showEventDetailSheet(context, hit.event!);
         }
         break;
       case GlobalSearchKind.habit:
-        state.setTab(0);
-        state.triggerQuickAction('open_habits_scope');
+        state.setDestination(AppDestination.habits);
         break;
     }
   }

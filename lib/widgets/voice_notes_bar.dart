@@ -38,8 +38,8 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
   static const _uuid = Uuid();
   static const int _maxVoiceBytes = 10 * 1024 * 1024; // 10 MB sync cap
 
-  final AudioRecorder _recorder = AudioRecorder();
-  final AudioPlayer _player = AudioPlayer();
+  AudioRecorder? _recorder;
+  AudioPlayer? _player;
   StreamSubscription<void>? _completeSub;
 
   bool _isRecording = false;
@@ -47,20 +47,24 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
   Timer? _recordTimer;
   String? _playingId;
 
-  @override
-  void initState() {
-    super.initState();
-    _completeSub = _player.onPlayerComplete.listen((_) {
+  AudioPlayer _ensurePlayer() {
+    if (_player != null) return _player!;
+    final p = AudioPlayer();
+    _player = p;
+    _completeSub = p.onPlayerComplete.listen((_) {
       if (mounted) setState(() => _playingId = null);
     });
+    return p;
   }
+
+  AudioRecorder _ensureRecorder() => _recorder ??= AudioRecorder();
 
   @override
   void dispose() {
     _recordTimer?.cancel();
     _completeSub?.cancel();
-    _recorder.dispose();
-    _player.dispose();
+    _recorder?.dispose();
+    _player?.dispose();
     super.dispose();
   }
 
@@ -91,7 +95,7 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
       _recordTimer?.cancel();
       String? path;
       try {
-        path = await _recorder.stop();
+        path = await _recorder?.stop();
       } catch (_) {}
       final duration = _recordSeconds < 1 ? 1 : _recordSeconds;
       var b64 = '';
@@ -127,7 +131,8 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
     }
 
     try {
-      final permitted = await _recorder.hasPermission();
+      final recorder = _ensureRecorder();
+      final permitted = await recorder.hasPermission();
       if (!permitted) {
         if (mounted) {
           ArcToast.show(
@@ -152,7 +157,7 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
         numChannels: 1,
       );
 
-      await _recorder.start(config, path: path);
+      await recorder.start(config, path: path);
       if (!mounted) return;
       setState(() {
         _isRecording = true;
@@ -175,23 +180,24 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
 
   Future<void> _togglePlay(JournalVoiceNote note) async {
     if (_playingId == note.id) {
-      await _player.stop();
+      await _player?.stop();
       if (mounted) setState(() => _playingId = null);
       return;
     }
     try {
-      await _player.stop();
-      await _player.setVolume(1.0);
+      final player = _ensurePlayer();
+      await player.stop();
+      await player.setVolume(1.0);
       if (note.audioBytesBase64.isNotEmpty) {
         final bytes = base64Decode(note.audioBytesBase64);
-        await _player.play(BytesSource(bytes, mimeType: note.mimeType));
+        await player.play(BytesSource(bytes, mimeType: note.mimeType));
       } else if (note.audioPathOrUrl.isNotEmpty) {
         if (kIsWeb ||
             note.audioPathOrUrl.startsWith('http') ||
             note.audioPathOrUrl.startsWith('blob:')) {
-          await _player.play(UrlSource(note.audioPathOrUrl));
+          await player.play(UrlSource(note.audioPathOrUrl));
         } else {
-          await _player.play(DeviceFileSource(note.audioPathOrUrl));
+          await player.play(DeviceFileSource(note.audioPathOrUrl));
         }
       } else {
         if (mounted) {
@@ -209,7 +215,7 @@ class _VoiceNotesBarState extends State<VoiceNotesBar> {
 
   void _removeNote(String id) {
     if (_playingId == id) {
-      _player.stop();
+      _player?.stop();
       _playingId = null;
     }
     widget.onChanged(widget.voiceNotes.where((v) => v.id != id).toList());

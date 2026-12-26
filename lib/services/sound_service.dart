@@ -8,7 +8,8 @@ import 'package:flutter/services.dart';
 /// acoustic tones in the warm middle register (44.1 kHz, 100% offline).
 class SoundService {
   static bool enabled = true;
-  static final AudioPlayer _player = AudioPlayer();
+  static bool testSilentOverride = false;
+  static AudioPlayer? _player;
 
   // Whisper-soft single warm felt note when adding an item (A4)
   static final Uint8List _createWav = _buildAcousticChord(const [
@@ -41,42 +42,43 @@ class SoundService {
   }
 
   static Future<void> _playBytes(Uint8List bytes, {double volume = 0.45}) async {
-    if (!enabled) return;
+    if (!enabled || testSilentOverride) return;
     try {
-      await _player.stop();
-      await _player.setVolume(volume);
-      await _player.play(BytesSource(bytes, mimeType: 'audio/wav'));
+      final player = _player ??= AudioPlayer();
+      await player.stop();
+      await player.setVolume(volume);
+      await player.play(BytesSource(bytes, mimeType: 'audio/wav'));
     } catch (_) {
       // Safe no-op in headless tests or muted environments
     }
   }
 
   static void playCreate() {
-    if (!enabled) return;
+    if (!enabled || testSilentOverride) return;
     _haptic(HapticFeedback.selectionClick);
     _playBytes(_createWav, volume: 0.38);
   }
 
   static void playComplete() {
-    if (!enabled) return;
+    if (!enabled || testSilentOverride) return;
     _haptic(HapticFeedback.lightImpact);
     _playBytes(_completeWav, volume: 0.44);
   }
 
   static void playUndo() {
-    if (!enabled) return;
+    if (!enabled || testSilentOverride) return;
     _haptic(HapticFeedback.selectionClick);
     _playBytes(_undoWav, volume: 0.36);
   }
 
   static void playClear() {
-    if (!enabled) return;
+    if (!enabled || testSilentOverride) return;
     _haptic(HapticFeedback.selectionClick);
     _playBytes(_undoWav, volume: 0.38);
   }
 
   static void playTimerDone() {
-    if (!enabled) return;
+    if (!enabled || testSilentOverride) return;
     _haptic(HapticFeedback.mediumImpact);
     _playBytes(_timerDoneWav, volume: 0.52);
   }

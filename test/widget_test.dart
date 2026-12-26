@@ -1,5 +1,9 @@
+import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:my_arc/models/habit_models.dart';
 import 'package:my_arc/models/note_item.dart';
 import 'package:my_arc/models/task_item.dart';
 import 'package:my_arc/services/file_upload_service.dart';
@@ -428,6 +432,286 @@ void main() {
       final mem = merged['nlpMemory'] as Map<String, String>;
       expect(mem['calculus'], 'study');
       expect(mem['client'], 'work');
+    });
+  });
+
+  group('Bidirectional Encrypted Drive Sync, Offline/Retry & Non-Destructive Dedup Prevention', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      SoundService.enabled = false;
+      SyncEngine.clearCache();
+    });
+
+    test('bidirectional encrypted Drive sync between two isolated synthetic devices', () async {
+      String? storedDriveBody;
+      var driveFileId = 'mock_drive_file_1';
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/drive/v3/files') {
+          final files = storedDriveBody == null
+              ? <Map<String, dynamic>>[]
+              : [
+                  {'id': driveFileId, 'name': SyncEngine.syncFileName}
+                ];
+          return http.Response(jsonEncode({'files': files}), 200);
+        }
+        if (req.method == 'GET' && req.url.path == '/drive/v3/files/$driveFileId') {
+          if (storedDriveBody == null) return http.Response('Not found', 404);
+          return http.Response(storedDriveBody!, 200);
+        }
+        if (req.method == 'POST' && req.url.path == '/upload/drive/v3/files') {
+          // Extract JSON body part from multipart upload
+          final parts = req.body.split('--my_arc_sync_boundary');
+          final jsonPart = parts[2].split('\r\n\r\n').last.trim();
+          storedDriveBody = jsonPart;
+          return http.Response(jsonEncode({'id': driveFileId}), 200);
+        }
+        if (req.method == 'PATCH' &&
+            req.url.path == '/upload/drive/v3/files/$driveFileId') {
+          storedDriveBody = req.body;
+          return http.Response(jsonEncode({'id': driveFileId}), 200);
+        }
+        return http.Response('Unhandled ${req.method} ${req.url}', 500);
+      });
+
+      final vault = await VaultCrypto.createVault('synthetic-sync-pass-2026');
+
+      // Device A (Android fixture) uploads encrypted snapshot
+      final deviceASnapshot = {
+        'app': 'My Arc',
+        'tasks': [
+          {
+            'id': 'starter_task_quran',
+            'title': 'Recite Quran — Rubah (¼ Para)',
+            'updatedAt': '2026-12-26T08:00:00Z',
+          },
+          {
+            'id': 'android_only_1',
+            'title': 'Android offline task',
+            'updatedAt': '2026-12-26T09:00:00Z',
+          },
+        ],
+        'events': [
+          {
+            'id': 'starter_event_pdc',
+            'title': 'PDC Class',
+            'updatedAt': '2026-12-26T08:00:00Z',
+          }
+        ],
+        'notes': [],
+      };
+      final sealedA =
+          await SyncEnvelope.seal(deviceASnapshot, vault.vaultKey, vault.config);
+      final uploadedA =
+          await SyncEngine.uploadEnvelope('token_a', sealedA, client: mockClient);
+      expect(uploadedA, isTrue);
+      expect(storedDriveBody, isNotNull);
+      expect(storedDriveBody!.contains('Android offline task'), isFalse);
+
+      // Device B (Windows fixture) fetches, decrypts, merges its own offline task, and uploads back
+      SyncEngine.clearCache();
+      final fetchedOnB =
+          await SyncEngine.fetchRemoteEnvelope('token_b', client: mockClient);
+      expect(fetchedOnB, isNotNull);
+      final keyOnB = await VaultCrypto.unlockVault(
+        SyncEnvelope.configOf(fetchedOnB!),
+        'synthetic-sync-pass-2026',
+      );
+      expect(keyOnB, isNotNull);
+      final openedOnB = await SyncEnvelope.open(fetchedOnB, keyOnB!);
+      expect(openedOnB, isNotNull);
+
+      final deviceBSnapshot = {
+        'app': 'My Arc',
+        'tasks': [
+          {
+            'id': 'starter_task_quran',
+            'title': 'Recite Quran — Rubah (¼ Para)',
+            'updatedAt': '2026-12-26T07:00:00Z',
+          },
+          {
+            'id': 'windows_only_1',
+            'title': 'Windows offline task',
+            'updatedAt': '2026-12-26T10:00:00Z',
+          },
+        ],
+        'events': [
+          {
+            'id': 'starter_event_pdc',
+            'title': 'PDC Class',
+            'updatedAt': '2026-12-26T07:00:00Z',
+          }
+        ],
+        'notes': [
+          {
+            'id': 'win_note_1',
+            'title': 'Windows Catcher Note',
+            'body': 'Synced cleanly back to Android',
+            'createdAt': '2026-12-26T10:00:00Z',
+            'updatedAt': '2026-12-26T10:00:00Z',
+          }
+        ],
+      };
+      final mergedB = SyncEngine.mergeSnapshots(deviceBSnapshot, openedOnB!);
+      final mergedTasksB = mergedB['tasks'] as List;
+      // Deterministic starter ID prevents duplicating starter_task_quran!
+      expect(
+        mergedTasksB.where((t) => t['id'] == 'starter_task_quran').length,
+        1,
+      );
+      expect(mergedTasksB.length, 3); // starter + android_only + windows_only
+
+      final sealedB = await SyncEnvelope.seal(
+          mergedB, keyOnB, SyncEnvelope.configOf(fetchedOnB));
+      expect(
+        await SyncEngine.uploadEnvelope('token_b', sealedB, client: mockClient),
+        isTrue,
+      );
+
+      // Device A fetches back and sees Windows offline task + note
+      final fetchedBackA =
+          await SyncEngine.fetchRemoteEnvelope('token_a', client: mockClient);
+      final openedBackA = await SyncEnvelope.open(fetchedBackA!, vault.vaultKey);
+      expect(
+        (openedBackA!['tasks'] as List)
+            .any((t) => t['id'] == 'windows_only_1'),
+        isTrue,
+      );
+      expect(
+        (openedBackA['notes'] as List).any((n) => n['id'] == 'win_note_1'),
+        isTrue,
+      );
+    });
+
+    test('Drive HTTP 401 triggers DriveUnauthorizedException and HTTP 500 never wipes remote',
+        () async {
+      final client401 = MockClient((_) async => http.Response('Unauthorized', 401));
+      await expectLater(
+        () => SyncEngine.fetchRemoteEnvelope('expired_token', client: client401),
+        throwsA(isA<DriveUnauthorizedException>()),
+      );
+
+      final client500 = MockClient((_) async => http.Response('Server Error', 500));
+      await expectLater(
+        () => SyncEngine.fetchRemoteEnvelope('token', client: client500),
+        throwsException,
+      );
+    });
+
+    test('deterministic starter & recurring spawn IDs prevent future duplicates without deleting existing user records',
+        () async {
+      // Two fresh devices seed deterministic starter IDs
+      final s1 = AppState(LocalStore());
+      await s1.init();
+      SoundService.enabled = false;
+      expect(s1.activeTasks.any((t) => t.id == 'starter_task_quran'), isTrue);
+
+      // Completing recurring task produces deterministic next-day ID
+      final res = await s1.toggleTaskCompletion('starter_task_quran');
+      expect(res.spawnedNextId, startsWith('starter_task_quran_rec_'));
+
+      // Existing distinct user records with identical titles are NEVER silently deleted during merge
+      final existingUserLocal = {
+        'tasks': [
+          {
+            'id': 'legacy_user_uuid_1',
+            'title': 'Recite Quran — Rubah (¼ Para)',
+            'updatedAt': '2026-12-26T08:00:00Z',
+          },
+          {
+            'id': 'legacy_user_uuid_2',
+            'title': 'Recite Quran — Rubah (¼ Para)',
+            'updatedAt': '2026-12-26T08:05:00Z',
+          },
+        ],
+      };
+      final merged = SyncEngine.mergeSnapshots(existingUserLocal, {'tasks': []});
+      expect((merged['tasks'] as List).length, 2);
+    });
+
+    test('Inbox default, Overdue reschedule, Skip recurring occurrence & nav history work cleanly',
+        () async {
+      final state = AppState(LocalStore());
+      await state.init();
+      SoundService.enabled = false;
+
+      // 1. Capture without date/time/recurrence defaults to Inbox (dueDate == null)
+      final inboxTask = await state.addTaskFromParsed(
+        NlpTaskParser.parse('Buy desk lamp #home'),
+      );
+      expect(inboxTask.dueDate, isNull);
+      expect(state.inboxTasks.any((t) => t.id == inboxTask.id), isTrue);
+      expect(state.todayDueTasks.any((t) => t.id == inboxTask.id), isFalse);
+
+      // 2. Overdue task reschedule moves it cleanly to Today
+      final yesterday = DateTime.now().subtract(const Duration(days: 1));
+      await state.updateTask(
+        inboxTask.copyWith(
+          dueDate: DateTime(yesterday.year, yesterday.month, yesterday.day),
+        ),
+      );
+      expect(state.overdueTasks.any((t) => t.id == inboxTask.id), isTrue);
+      final moved = await state.rescheduleOverdueToToday();
+      expect(moved, 1);
+      expect(state.overdueTasks.any((t) => t.id == inboxTask.id), isFalse);
+      expect(state.todayDueTasks.any((t) => t.id == inboxTask.id), isTrue);
+
+      // 3. Skip recurring occurrence advances due date without completing or deleting series
+      final next = await state.skipRecurringOccurrence('starter_task_quran');
+      expect(next, isNotNull);
+      final updatedQuran =
+          state.activeTasks.firstWhere((t) => t.id == 'starter_task_quran');
+      expect(updatedQuran.isCompleted, isFalse);
+      expect(updatedQuran.recurrence, TaskRecurrence.daily);
+      expect(updatedQuran.dueDate, next);
+
+      // 4. Navigation history returns cleanly
+      state.selectPrimaryDestination(AppDestination.today);
+      state.setDestination(AppDestination.habits);
+      expect(state.destination, AppDestination.habits);
+      expect(state.goBack(), isTrue);
+      expect(state.destination, AppDestination.today);
+    });
+
+    test('Cold-restart persistence preserves tasks, notes, habits, prayers & locked encrypted journal',
+        () async {
+      SoundService.testSilentOverride = true;
+      final s1 = AppState(LocalStore());
+      await s1.init();
+
+      final today = DateTime.now();
+      await s1.addTaskFromParsed(NlpTaskParser.parse('Persistent inbox capture #work'));
+      await s1.saveNote(title: 'Persisted Catcher Note', body: '- [ ] Check persistence');
+      await s1.togglePrayerQuick(today, 'Fajr');
+      await s1.logHabitProgress('habit_quran', 0.5);
+      await s1.setupJournalVault('restart-test-pass');
+      await s1.saveJournalEntry(
+        title: 'Private Night Reflection',
+        body: 'Encrypted across restart.',
+      );
+
+      // Simulate full app restart with a fresh AppState instance over the same LocalStore
+      final s2 = AppState(LocalStore());
+      await s2.init();
+
+      expect(s2.inboxTasks.any((t) => t.title == 'Persistent inbox capture'), isTrue);
+      expect(s2.allActiveNotesUnfiltered.any((n) => n.title == 'Persisted Catcher Note'), isTrue);
+      expect(s2.prayerStatusFor(today, 'Fajr'), isNot(PrayerStatus.none));
+      expect(s2.habitAllTimeTotal('habit_quran'), 0.5);
+
+      // Journal must start locked after restart and never leak plaintext into search
+      expect(s2.isVaultConfigured, isTrue);
+      expect(s2.isVaultUnlocked, isFalse);
+      expect(s2.searchEverywhere('Private Night Reflection').isEmpty, isTrue);
+
+      // Unlocking with the passphrase restores the encrypted journal entry cleanly
+      expect(await s2.unlockJournalVault('restart-test-pass'), isTrue);
+      expect(
+        s2.unlockedJournalEntries.any((e) => e.title == 'Private Night Reflection'),
+        isTrue,
+      );
     });
   });
 }

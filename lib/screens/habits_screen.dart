@@ -18,9 +18,11 @@ class HabitsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ArcPageScroll(
+    final isDesktop = MediaQuery.of(context).size.width >= 760;
+    return ArcPageScroll(
       children: [
-        HabitsEmbeddedSection(),
+        // On phone AppBar already displays 'Habits & Deen' — avoid redundant headings!
+        HabitsEmbeddedSection(showTitleHeader: isDesktop),
       ],
     );
   }
@@ -28,7 +30,9 @@ class HabitsScreen extends StatelessWidget {
 
 /// Embeddable Habits & Deen tracker used seamlessly inside the unified Tasks & Habits hub.
 class HabitsEmbeddedSection extends StatelessWidget {
-  const HabitsEmbeddedSection({super.key});
+  final bool showTitleHeader;
+
+  const HabitsEmbeddedSection({super.key, this.showTitleHeader = true});
 
   @override
   Widget build(BuildContext context) {
@@ -42,19 +46,21 @@ class HabitsEmbeddedSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Header
+        // Header (avoids duplicating 'Habits & Deen' when embedded under TodayScreen's header)
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('DAILY RHYTHM', style: theme.textTheme.labelMedium),
-                  const SizedBox(height: 4),
-                  Text('Habits & Deen', style: theme.textTheme.headlineMedium),
-                ],
-              ),
+              child: showTitleHeader
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('DAILY RHYTHM', style: theme.textTheme.labelMedium),
+                        const SizedBox(height: 4),
+                        Text('Habits & Deen', style: theme.textTheme.headlineMedium),
+                      ],
+                    )
+                  : Text('DAILY RHYTHM', style: theme.textTheme.labelMedium),
             ),
             OutlinedButton.icon(
               onPressed: () => showAddHabitDialog(context),
@@ -68,7 +74,7 @@ class HabitsEmbeddedSection extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 18),
 
         // 1. Namaz Tracker Card
         Row(
@@ -497,64 +503,73 @@ class _HabitCard extends StatelessWidget {
 
   Future<void> _customLogDialog(BuildContext context, HabitItem habit) async {
     final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Log ${habit.name}'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(hintText: 'Amount (${habit.unit})'),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Log ${habit.name}'),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(hintText: 'Amount (${habit.unit})'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log')),
-        ],
-      ),
-    );
-    final val = double.tryParse(ctrl.text.trim());
-    if (ok == true && val != null && val > 0 && context.mounted) {
-      await context.read<AppState>().logHabitProgress(habit.id, val);
+      );
+      final val = double.tryParse(ctrl.text.trim());
+      if (ok == true && val != null && val > 0 && context.mounted) {
+        await context.read<AppState>().logHabitProgress(habit.id, val);
+      }
+    } finally {
+      ctrl.dispose();
     }
   }
 
   Future<void> _editBookDialog(BuildContext context, HabitItem habit) async {
     final titleCtrl = TextEditingController(text: habit.subtitle);
     final pagesCtrl = TextEditingController(text: habit.totalBookPages.toString());
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Current Book'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: 'Book title'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: pagesCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(hintText: 'Total pages'),
-            ),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Current Book'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Book title'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pagesCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(hintText: 'Total pages'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok == true && context.mounted) {
-      await context.read<AppState>().updateHabit(
-            habit.copyWith(
-              subtitle: titleCtrl.text.trim(),
-              totalBookPages: int.tryParse(pagesCtrl.text.trim()) ?? habit.totalBookPages,
-            ),
-          );
+      );
+      if (ok == true && context.mounted) {
+        await context.read<AppState>().updateHabit(
+              habit.copyWith(
+                subtitle: titleCtrl.text.trim(),
+                totalBookPages: int.tryParse(pagesCtrl.text.trim()) ?? habit.totalBookPages,
+              ),
+            );
+      }
+    } finally {
+      titleCtrl.dispose();
+      pagesCtrl.dispose();
     }
   }
 }

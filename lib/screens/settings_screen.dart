@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+
 import '../models/project_tag.dart';
 import '../services/file_upload_service.dart';
 import '../services/sync_crypto.dart';
@@ -13,26 +15,182 @@ import '../widgets/file_opener_stub.dart'
 import '../widgets/page_container.dart';
 import '../widgets/user_avatar.dart';
 
-/// Dedicated Settings tab housing Profile (Google Account ready), Appearance (Light/Dark + adaptive icons),
-/// Sound Effects, Custom Projects/Areas manager, and Custom Namaz Prayer Times.
+/// Clean, hierarchical Todoist-inspired Settings screen:
+/// Organized into concise categories with hairline dividers; each category opens a focused sub-page.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  String _syncSubtitle(AppState state) {
+    if (!state.googleSignInAvailable) return 'Local profile only';
+    if (!state.googleConnected) {
+      return 'Sign in with Google for encrypted Drive sync';
+    }
+    if (state.hasSyncIssue && state.lastSyncError != null) {
+      return 'Sync issue: ${state.lastSyncError}';
+    }
+    if (state.lastSyncedAt != null) {
+      return 'Synced ${DateFormat('MMM d, h:mm a').format(state.lastSyncedAt!.toLocal())}';
+    }
+    return state.userEmail.isNotEmpty
+        ? '${state.userEmail} · Connected'
+        : 'Connected · Encrypted Drive sync';
+  }
+
+  String _themeLabel(ArcThemePreset p) => switch (p) {
+        ArcThemePreset.light => 'Light',
+        ArcThemePreset.dim => 'Dim',
+        ArcThemePreset.dark => 'Dark',
+      };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
+    final isDesktop = MediaQuery.of(context).size.width >= 760;
 
     return ArcPageScroll(
+      maxWidth: 740,
       children: [
-        Text('PREFERENCES', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 4),
-        Text('Settings', style: theme.textTheme.headlineMedium),
-        const SizedBox(height: 22),
+        if (isDesktop) ...[
+          Text('Settings', style: theme.textTheme.headlineMedium),
+          const SizedBox(height: 18),
+        ],
 
-        // 1. Profile & Google Account
-        Text('PROFILE & GOOGLE SYNC', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 8),
+        // 1. Account & Sync Summary Row
+        _SettingsRow(
+          leading: UserAvatar(
+            name: state.userName,
+            photoUrl: state.userPhotoUrl,
+            size: 36,
+          ),
+          title: state.userName,
+          subtitle: _syncSubtitle(state),
+          subtitleColor: state.hasSyncIssue ? ArcColors.amber : null,
+          onTap: () => _pushSubPage(
+            context,
+            'Account & Google Sync',
+            (ctx) => _buildAccountPage(ctx),
+          ),
+        ),
+        const Divider(height: 1),
+        _SettingsRow(
+          icon: Icons.tune_rounded,
+          title: 'General',
+          subtitle:
+              '${state.soundEnabled ? 'Sounds on' : 'Muted'} · ${state.batterySavingMode ? 'Battery saver on' : 'Standard motion'} · ${state.nlpMemory.length} NLP patterns',
+          onTap: () => _pushSubPage(
+            context,
+            'General',
+            (ctx) => _buildGeneralPage(ctx),
+          ),
+        ),
+        const Divider(height: 1),
+        _SettingsRow(
+          icon: Icons.mosque_outlined,
+          title: 'Prayer Times',
+          subtitle: state.prayerTimes.entries
+              .take(3)
+              .map((e) => '${e.key} ${ArcTimeFormat.fromHHmm(e.value)}')
+              .join(' · '),
+          onTap: () => _pushSubPage(
+            context,
+            'Prayer Times',
+            (ctx) => _buildPrayerTimesPage(ctx),
+          ),
+        ),
+
+        // 2. Personalization
+        _SectionLabel('Personalization'),
+        _SettingsRow(
+          icon: Icons.palette_outlined,
+          title: 'Theme',
+          subtitle: _themeLabel(state.themePreset),
+          onTap: () => _pushSubPage(
+            context,
+            'Theme',
+            (ctx) => _buildThemePage(ctx),
+          ),
+        ),
+        const Divider(height: 1),
+        _SettingsRow(
+          icon: Icons.folder_outlined,
+          title: 'Projects & Areas',
+          subtitle: state.projects.map((p) => p.name).join(', '),
+          onTap: () => _pushSubPage(
+            context,
+            'Projects & Areas',
+            (ctx) => _buildProjectsPage(ctx),
+          ),
+        ),
+        const Divider(height: 1),
+        _SettingsRow(
+          icon: Icons.widgets_outlined,
+          title: 'Widget Companion Hub',
+          subtitle: 'Compact interactive dashboard (Ctrl+Shift+M)',
+          onTap: state.toggleMiniWidgetMode,
+        ),
+
+        // 3. Productivity & Privacy
+        _SectionLabel('Productivity & Privacy'),
+        _SettingsRow(
+          icon: Icons.notifications_none_rounded,
+          title: 'Reminders & Notifications',
+          subtitle: state.notificationsEnabled
+              ? 'Tasks, events, Namaz & daily digest active'
+              : 'Notifications paused',
+          onTap: () => _pushSubPage(
+            context,
+            'Reminders & Notifications',
+            (ctx) => _buildNotificationsPage(ctx),
+          ),
+        ),
+        const Divider(height: 1),
+        _SettingsRow(
+          icon: Icons.cloud_download_outlined,
+          title: 'Backup & Restore',
+          subtitle: 'Export or merge encrypted .json backup file',
+          onTap: () => _pushSubPage(
+            context,
+            'Backup & Restore',
+            (ctx) => _buildBackupPage(ctx),
+          ),
+        ),
+        const Divider(height: 1),
+        _SettingsRow(
+          icon: Icons.explore_outlined,
+          title: 'App Tour & Quotes',
+          subtitle: 'Replay welcome screens, quotes & tab guide',
+          onTap: () => _pushSubPage(
+            context,
+            'App Tour & Help',
+            (ctx) => _buildTourPage(ctx),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _pushSubPage(
+    BuildContext context,
+    String title,
+    Widget Function(BuildContext) builder,
+  ) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (ctx) => Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: Builder(builder: builder),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAccountPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
         ArcSectionCard(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -52,7 +210,7 @@ class SettingsScreen extends StatelessWidget {
                     Text(
                       state.userEmail.isNotEmpty
                           ? state.userEmail
-                          : 'Not signed in to Google (local only)',
+                          : 'Local profile',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -60,196 +218,99 @@ class SettingsScreen extends StatelessWidget {
               ),
               OutlinedButton(
                 onPressed: () => _editProfileDialog(context, state),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.colorScheme.onSurface,
-                  side: BorderSide(color: theme.colorScheme.outline),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
                 child: const Text('Edit'),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 22),
-
-        // 2. Appearance & Adaptive Icons + Sounds
-        Text('APPEARANCE & FEEDBACK', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         ArcSectionCard(
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
-                  runSpacing: 10,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Theme', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 2),
-                        Text('Light pearl, Dim twilight slate, or Dark obsidian',
-                            style: theme.textTheme.bodySmall),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _ThemeChoiceButton(
-                          label: 'Light',
-                          selected: state.themePreset == ArcThemePreset.light,
-                          swatch: ArcColors.lightCanvas,
-                          onTap: () => state.setThemePreset(ArcThemePreset.light),
-                        ),
-                        _ThemeChoiceButton(
-                          label: 'Dim',
-                          selected: state.themePreset == ArcThemePreset.dim,
-                          swatch: ArcColors.dimCanvas,
-                          onTap: () => state.setThemePreset(ArcThemePreset.dim),
-                        ),
-                        _ThemeChoiceButton(
-                          label: 'Dark',
-                          selected: state.themePreset == ArcThemePreset.dark,
-                          swatch: ArcColors.darkCanvas,
-                          onTap: () => state.setThemePreset(ArcThemePreset.dark),
-                        ),
-                      ],
-                    ),
-                  ],
+              ListTile(
+                leading: Icon(
+                  state.hasSyncIssue
+                      ? Icons.sync_problem_rounded
+                      : Icons.cloud_sync_outlined,
+                  color: state.hasSyncIssue
+                      ? ArcColors.amber
+                      : (state.googleConnected ? ArcColors.emerald : null),
                 ),
+                title: Text(
+                  state.googleConnected ? 'Sync now' : 'Sign in with Google',
+                  style: theme.textTheme.titleMedium,
+                ),
+                subtitle: Text(
+                  _syncSubtitle(state),
+                  style: theme.textTheme.bodySmall,
+                ),
+                trailing: state.isSyncing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.chevron_right_rounded),
+                onTap: (state.isSyncing || !state.googleSignInAvailable)
+                    ? null
+                    : () => _googleSyncAction(context, state),
               ),
-              const Divider(height: 1),
-              SwitchListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                title: Text('Timed Notifications', style: theme.textTheme.titleMedium),
-                subtitle: Text('Reminders for timed tasks, calendar events, prayers & focus timer',
-                    style: theme.textTheme.bodySmall),
-                value: state.notificationsEnabled,
-                onChanged: state.setNotificationsEnabled,
-              ),
-              if (state.notificationsEnabled) ...[
-                const Divider(height: 1),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-                  title: Text('Task Due Reminders', style: theme.textTheme.bodyMedium),
-                  value: state.notificationPrefs['tasks'] ?? true,
-                  onChanged: (v) => state.setNotificationCategory('tasks', v),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-                  title: Text('Calendar Event Alerts (10m before)',
-                      style: theme.textTheme.bodyMedium),
-                  value: state.notificationPrefs['events'] ?? true,
-                  onChanged: (v) => state.setNotificationCategory('events', v),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-                  title: Text('Namaz Time Reminders', style: theme.textTheme.bodyMedium),
-                  value: state.notificationPrefs['prayers'] ?? true,
-                  onChanged: (v) => state.setNotificationCategory('prayers', v),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-                  title: Text('Morning Plan & Evening Shutdown Digest',
-                      style: theme.textTheme.bodyMedium),
-                  value: state.notificationPrefs['digest'] ?? true,
-                  onChanged: (v) => state.setNotificationCategory('digest', v),
-                ),
+              if (state.googleConnected) ...[
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.notifications_active_outlined, size: 20),
-                  title: Text('Send Test Notification', style: theme.textTheme.titleMedium),
-                  subtitle: Text('Verify reminders work on this device',
-                      style: theme.textTheme.bodySmall),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () async {
-                    await state.sendTestNotification();
-                    if (context.mounted) {
-                      ArcToast.show(context, 'Test notification sent',
-                          icon: Icons.notifications_rounded);
-                    }
-                  },
+                  leading: const Icon(Icons.logout_rounded),
+                  title: Text('Disconnect Google',
+                      style: theme.textTheme.titleMedium),
+                  subtitle: Text(
+                    'Removes tokens from this device. Local data & Drive backup stay safe.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  onTap: state.isSyncing
+                      ? null
+                      : () => _googleDisconnectAction(context, state),
                 ),
               ],
-              const Divider(height: 1),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGeneralPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
+        ArcSectionCard(
+          child: Column(
+            children: [
               SwitchListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                title: Text('Interaction Sounds', style: theme.textTheme.titleMedium),
-                subtitle: Text('Soft melodic chimes on create, complete, undo & timer end',
-                    style: theme.textTheme.bodySmall),
+                title: Text('Interaction Sounds',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Soft chimes on create, complete, undo & timer end',
+                  style: theme.textTheme.bodySmall,
+                ),
                 value: state.soundEnabled,
                 onChanged: state.setSoundEnabled,
               ),
               const Divider(height: 1),
               SwitchListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                title: Text('Battery Saving Mode', style: theme.textTheme.titleMedium),
-                subtitle: Text('Reduces animations and motion to save battery',
-                    style: theme.textTheme.bodySmall),
+                title: Text('Battery Saving Mode',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Reduces motion & animations to save battery',
+                  style: theme.textTheme.bodySmall,
+                ),
                 value: state.batterySavingMode,
                 onChanged: state.setBatterySavingMode,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 22),
-
-        // 2b. Workspace Tools, Widgets, Tour & Smart Learning
-        Text('WORKSPACE, WIDGETS & TOUR', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 8),
-        ArcSectionCard(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.widgets_outlined,
-                    size: 20, color: ArcColors.brandSky),
-                title: Text('Open Widget Companion Hub',
-                    style: theme.textTheme.titleMedium),
-                subtitle: Text(
-                  'Compact interactive dashboard for tasks, habits, quick capture, focus & schedule (Ctrl+Shift+M)',
-                  style: theme.textTheme.bodySmall,
-                ),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: state.toggleMiniWidgetMode,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.explore_outlined,
-                    size: 20, color: ArcColors.emerald),
-                title: Text('Interactive App Tour Guide',
-                    style: theme.textTheme.titleMedium),
-                subtitle: Text(
-                  'Walk through each tab and power shortcut in 60 seconds',
-                  style: theme.textTheme.bodySmall,
-                ),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => state.startOnboarding(tourOnly: true),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.auto_awesome_outlined,
-                    size: 20, color: ArcColors.amber),
-                title: Text('Replay Full Welcome & Quotes',
-                    style: theme.textTheme.titleMedium),
-                subtitle: Text(
-                  'Revisit the welcome setup and 3 motivational focus quotes',
-                  style: theme.textTheme.bodySmall,
-                ),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => state.startOnboarding(tourOnly: false),
               ),
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.psychology_outlined,
-                    size: 20, color: ArcColors.violet),
+                    color: ArcColors.violet),
                 title: Text('Smart NLP Task Learning',
                     style: theme.textTheme.titleMedium),
                 subtitle: Text(
@@ -275,12 +336,123 @@ class SettingsScreen extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 22),
+      ],
+    );
+  }
 
-        // 3. Custom Projects / Areas
+  Widget _buildThemePage(BuildContext context) {
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
+        ArcSectionCard(
+          child: Column(
+            children: [
+              _ThemeOptionTile(
+                label: 'Light',
+                description: 'Crisp pearl canvas for bright daylight focus',
+                swatch: ArcColors.lightCanvas,
+                selected: state.themePreset == ArcThemePreset.light,
+                onTap: () => state.setThemePreset(ArcThemePreset.light),
+              ),
+              const Divider(height: 1),
+              _ThemeOptionTile(
+                label: 'Dim',
+                description: 'Calm twilight slate — easy on the eyes',
+                swatch: ArcColors.dimCanvas,
+                selected: state.themePreset == ArcThemePreset.dim,
+                onTap: () => state.setThemePreset(ArcThemePreset.dim),
+              ),
+              const Divider(height: 1),
+              _ThemeOptionTile(
+                label: 'Dark',
+                description: 'Deep cobalt-obsidian dark mode',
+                swatch: ArcColors.darkCanvas,
+                selected: state.themePreset == ArcThemePreset.dark,
+                onTap: () => state.setThemePreset(ArcThemePreset.dark),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNotificationsPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
+        ArcSectionCard(
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: Text('Timed Notifications',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Master switch for all reminders on this device',
+                  style: theme.textTheme.bodySmall,
+                ),
+                value: state.notificationsEnabled,
+                onChanged: state.setNotificationsEnabled,
+              ),
+              if (state.notificationsEnabled) ...[
+                const Divider(height: 1),
+                SwitchListTile(
+                  title: Text('Task Due Reminders',
+                      style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['tasks'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('tasks', v),
+                ),
+                SwitchListTile(
+                  title: Text('Calendar Event Alerts (10m before)',
+                      style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['events'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('events', v),
+                ),
+                SwitchListTile(
+                  title: Text('Namaz Time Reminders',
+                      style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['prayers'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('prayers', v),
+                ),
+                SwitchListTile(
+                  title: Text('Morning Plan & Evening Digest',
+                      style: theme.textTheme.bodyMedium),
+                  value: state.notificationPrefs['digest'] ?? true,
+                  onChanged: (v) => state.setNotificationCategory('digest', v),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined),
+                  title: Text('Send Test Notification',
+                      style: theme.textTheme.titleMedium),
+                  onTap: () async {
+                    await state.sendTestNotification();
+                    if (context.mounted) {
+                      ArcToast.show(context, 'Test notification sent',
+                          icon: Icons.notifications_rounded);
+                    }
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProjectsPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
         Row(
           children: [
-            Text('PROJECTS & AREAS', style: theme.textTheme.labelMedium),
+            Text('YOUR PROJECTS', style: theme.textTheme.labelMedium),
             const Spacer(),
             TextButton.icon(
               onPressed: () => _addProjectDialog(context),
@@ -289,69 +461,63 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         ArcSectionCard(
-          padding: const EdgeInsets.all(14),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: state.projects.map((p) {
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: p.color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: p.color.withValues(alpha: 0.35)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(color: p.color, shape: BoxShape.circle),
+          child: Column(
+            children: state.projects.asMap().entries.map((entry) {
+              final p = entry.value;
+              return Column(
+                children: [
+                  if (entry.key > 0) const Divider(height: 1),
+                  ListTile(
+                    leading: Container(
+                      width: 11,
+                      height: 11,
+                      decoration:
+                          BoxDecoration(color: p.color, shape: BoxShape.circle),
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      p.name,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                    ),
-                    if (state.projects.length > 1) ...[
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: () => state.deleteProject(p.id),
-                        child: Icon(Icons.close_rounded,
-                            size: 14, color: theme.textTheme.bodySmall?.color),
-                      ),
-                    ],
-                  ],
-                ),
+                    title: Text(p.name, style: theme.textTheme.titleMedium),
+                    trailing: state.projects.length > 1
+                        ? IconButton(
+                            onPressed: () => state.deleteProject(p.id),
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 18),
+                          )
+                        : null,
+                  ),
+                ],
               );
             }).toList(),
           ),
         ),
-        const SizedBox(height: 22),
+      ],
+    );
+  }
 
-        // 4. Custom Prayer Times
-        Text('CUSTOM PRAYER TIMES', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 8),
+  Widget _buildPrayerTimesPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
         ArcSectionCard(
           child: Column(
-            children: state.prayerTimes.entries.toList().asMap().entries.map((entry) {
-              final i = entry.key;
+            children: state.prayerTimes.entries
+                .toList()
+                .asMap()
+                .entries
+                .map((entry) {
               final name = entry.value.key;
               final time = entry.value.value;
               return Column(
                 children: [
-                  if (i > 0) const Divider(height: 1),
+                  if (entry.key > 0) const Divider(height: 1),
                   ListTile(
-                    dense: true,
                     title: Text(name, style: theme.textTheme.titleMedium),
-                    trailing: Text(ArcTimeFormat.fromHHmm(time), style: theme.textTheme.bodyMedium),
+                    trailing: Text(
+                      ArcTimeFormat.fromHHmm(time),
+                      style: theme.textTheme.bodyMedium,
+                    ),
                     onTap: () => _pickPrayerTime(context, state, name, time),
                   ),
                 ],
@@ -359,74 +525,48 @@ class SettingsScreen extends StatelessWidget {
             }).toList(),
           ),
         ),
-        const SizedBox(height: 22),
+      ],
+    );
+  }
 
-        // 5. Google Drive Sync & Offline Backup
-        Text('GOOGLE DRIVE SYNC & BACKUP', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 8),
+  Widget _buildBackupPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
         ArcSectionCard(
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.cloud_sync_outlined, size: 20),
-                title: Text(
-                  state.googleConnected ? 'Sync now' : 'Sign in with Google',
-                  style: theme.textTheme.titleMedium,
-                ),
+                leading: const Icon(Icons.download_outlined),
+                title: Text('Export Full Backup File (.json)',
+                    style: theme.textTheme.titleMedium),
                 subtitle: Text(
-                  !state.googleSignInAvailable
-                      ? 'Not configured in this build (see GOOGLE_SIGNIN_SETUP.md)'
-                      : state.googleConnected
-                          ? (state.lastSyncedAt != null
-                              ? 'Synced ${state.lastSyncedAt!.toLocal().toString().substring(0, 16)} - encrypted before upload'
-                              : 'Connected - encrypted before upload')
-                          : 'Syncs to your own Google Drive. Everything is encrypted before upload.',
+                  'Includes tasks, notes, events, files, voice memos & encrypted journal',
                   style: theme.textTheme.bodySmall,
                 ),
-                trailing: state.isSyncing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.chevron_right_rounded),
-                onTap: (state.isSyncing || !state.googleSignInAvailable)
-                    ? null
-                    : () => _googleSyncAction(context, state),
-              ),
-              if (state.googleConnected) ...[
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.logout_rounded, size: 20),
-                  title: Text('Disconnect Google', style: theme.textTheme.titleMedium),
-                  subtitle: Text(
-                    'Revokes access and removes tokens from this device. Local data stays.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  onTap: state.isSyncing ? null : () => _googleDisconnectAction(context, state),
-                ),
-              ],
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.download_outlined, size: 20),
-                title: Text('Export Full Backup File (.json)', style: theme.textTheme.titleMedium),
-                subtitle: Text('Includes tasks, events, PDFs/files, voice notes & encrypted journal',
-                    style: theme.textTheme.bodySmall),
                 onTap: () async {
                   final jsonStr = state.exportBackupJson();
-                  final stamp = DateTime.now().toIso8601String().split('T').first;
-                  await file_opener.saveTextBackupFile(jsonStr, 'my_arc_backup_$stamp.json');
+                  final stamp =
+                      DateTime.now().toIso8601String().split('T').first;
+                  await file_opener.saveTextBackupFile(
+                      jsonStr, 'my_arc_backup_$stamp.json');
                   if (context.mounted) {
-                    ArcToast.show(context, 'Backup file saved', icon: Icons.download_done_rounded);
+                    ArcToast.show(context, 'Backup file saved',
+                        icon: Icons.download_done_rounded);
                   }
                 },
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.upload_file_outlined, size: 20),
-                title: Text('Restore & Merge Backup File', style: theme.textTheme.titleMedium),
-                subtitle: Text('Pick a .json backup file to restore 100% of your data after reinstall',
-                    style: theme.textTheme.bodySmall),
+                leading: const Icon(Icons.upload_file_outlined),
+                title: Text('Restore & Merge Backup File',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Merge a .json backup cleanly without deleting local items',
+                  style: theme.textTheme.bodySmall,
+                ),
                 onTap: () async {
                   final raw = await FileUploadService.pickBackupJsonFile();
                   if (raw == null || !context.mounted) return;
@@ -435,9 +575,56 @@ class SettingsScreen extends StatelessWidget {
                     ArcToast.show(
                       context,
                       ok ? 'All data restored & merged' : 'Invalid backup file',
-                      icon: ok ? Icons.check_circle_outline_rounded : Icons.error_outline_rounded,
+                      icon: ok
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.error_outline_rounded,
                     );
                   }
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTourPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = context.watch<AppState>();
+    return ArcPageScroll(
+      maxWidth: 740,
+      children: [
+        ArcSectionCard(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.explore_outlined,
+                    color: ArcColors.emerald),
+                title: Text('Interactive App Tour Guide',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Walk through each tab and shortcut in 60 seconds',
+                  style: theme.textTheme.bodySmall,
+                ),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  state.startOnboarding(tourOnly: true);
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined,
+                    color: ArcColors.amber),
+                title: Text('Replay Welcome & 3 Quotes',
+                    style: theme.textTheme.titleMedium),
+                subtitle: Text(
+                  'Revisit the welcome setup and 3 motivational focus quotes',
+                  style: theme.textTheme.bodySmall,
+                ),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  state.startOnboarding(tourOnly: false);
                 },
               ),
             ],
@@ -466,18 +653,24 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 10),
             TextField(
               controller: emailCtrl,
-              decoration: const InputDecoration(hintText: 'Google Email (optional)'),
+              decoration:
+                  const InputDecoration(hintText: 'Google Email (optional)'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: photoCtrl,
-              decoration: const InputDecoration(hintText: 'Profile Photo URL (optional)'),
+              decoration: const InputDecoration(
+                  hintText: 'Profile Photo URL (optional)'),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save')),
         ],
       ),
     );
@@ -504,7 +697,8 @@ class SettingsScreen extends StatelessWidget {
               TextField(
                 controller: nameCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(hintText: 'e.g. Fitness, University, Side Project'),
+                decoration: const InputDecoration(
+                    hintText: 'e.g. Fitness, University, Side Project'),
               ),
               const SizedBox(height: 14),
               Wrap(
@@ -519,7 +713,9 @@ class SettingsScreen extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: Color(c),
                         shape: BoxShape.circle,
-                        border: sel ? Border.all(color: Colors.white, width: 2.5) : null,
+                        border: sel
+                            ? Border.all(color: Colors.white, width: 2.5)
+                            : null,
                       ),
                     ),
                   );
@@ -528,8 +724,12 @@ class SettingsScreen extends StatelessWidget {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Create')),
           ],
         ),
       ),
@@ -562,7 +762,6 @@ class SettingsScreen extends StatelessWidget {
     var res = state.googleConnected
         ? await state.syncWithGoogleDrive()
         : await state.connectGoogle();
-    // Guided encryption setup (max 2 passes: set up / unlock, then sync again).
     for (var i = 0; i < 2; i++) {
       if (!context.mounted) return;
       if (res.status == SyncStatus.needsCreate) {
@@ -581,7 +780,8 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  Future<bool> _createSyncPassphraseFlow(BuildContext context, AppState state) async {
+  Future<bool> _createSyncPassphraseFlow(
+      BuildContext context, AppState state) async {
     final c1 = TextEditingController();
     final c2 = TextEditingController();
     String? err;
@@ -599,8 +799,7 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 const Text(
                   'Everything is encrypted on this device before it goes to Google Drive. '
-                  'Choose a sync passphrase. You will need it on your other devices. '
-                  'Google and My Arc cannot recover it.',
+                  'Choose a sync passphrase (min 8 characters).',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 const SizedBox(height: 12),
@@ -608,17 +807,21 @@ class SettingsScreen extends StatelessWidget {
                   controller: c1,
                   obscureText: true,
                   autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Passphrase (min 8 characters)'),
+                  decoration: const InputDecoration(
+                      labelText: 'Passphrase (min 8 characters)'),
                 ),
                 TextField(
                   controller: c2,
                   obscureText: true,
-                  decoration: InputDecoration(labelText: 'Repeat passphrase', errorText: err),
+                  decoration: InputDecoration(
+                      labelText: 'Repeat passphrase', errorText: err),
                 ),
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
               FilledButton(
                 onPressed: () {
                   if (c1.text.trim().length < 8) {
@@ -655,8 +858,7 @@ class SettingsScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'If you forget your passphrase, this key is the only way to get your synced data back. '
-                  'Write it down or save it in a password manager. It is shown once.',
+                  'If you forget your passphrase, this key is the only way to recover your synced data. Shown once.',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 const SizedBox(height: 12),
@@ -674,7 +876,9 @@ class SettingsScreen extends StatelessWidget {
                     await Clipboard.setData(ClipboardData(text: recovery));
                     setS(() => copied = true);
                   },
-                  icon: Icon(copied ? Icons.check_rounded : Icons.copy_rounded, size: 16),
+                  icon: Icon(
+                      copied ? Icons.check_rounded : Icons.copy_rounded,
+                      size: 16),
                   label: Text(copied ? 'Copied' : 'Copy Recovery Key'),
                 ),
               ],
@@ -724,7 +928,9 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, c.text),
                 child: const Text('Unlock'),
@@ -741,18 +947,23 @@ class SettingsScreen extends StatelessWidget {
       c.dispose();
     }
   }
-  Future<void> _googleDisconnectAction(BuildContext context, AppState state) async {
+
+  Future<void> _googleDisconnectAction(
+      BuildContext context, AppState state) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Disconnect Google?'),
         content: const Text(
-          'My Arc will lose access to your Google Drive and sign-in tokens are removed from this device. '
-          'Your local data and the synced file in Drive are not deleted.',
+          'Removes Google sign-in tokens from this device. Your local data and Drive backup are kept.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Disconnect')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Disconnect')),
         ],
       ),
     );
@@ -760,16 +971,40 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-class _ThemeChoiceButton extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final Color swatch;
+class _SectionLabel extends StatelessWidget {
+  final String text;
+  const _SectionLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 22, 4, 8),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: ArcColors.brandSky,
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsRow extends StatelessWidget {
+  final IconData? icon;
+  final Widget? leading;
+  final String title;
+  final String? subtitle;
+  final Color? subtitleColor;
   final VoidCallback onTap;
 
-  const _ThemeChoiceButton({
-    required this.label,
-    required this.selected,
-    required this.swatch,
+  const _SettingsRow({
+    this.icon,
+    this.leading,
+    required this.title,
+    this.subtitle,
+    this.subtitleColor,
     required this.onTap,
   });
 
@@ -778,47 +1013,85 @@ class _ThemeChoiceButton extends StatelessWidget {
     final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(11),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.onSurface.withValues(alpha: 0.11)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(
-            color: selected
-                ? ArcColors.sky.withValues(alpha: 0.8)
-                : theme.colorScheme.outline,
-            width: selected ? 1.4 : 1,
-          ),
-        ),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 15,
-              height: 15,
-              decoration: BoxDecoration(
-                color: swatch,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.25),
+            leading ??
+                Icon(
+                  icon,
+                  size: 21,
+                  color: theme.textTheme.bodySmall?.color,
                 ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: theme.textTheme.titleMedium),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: subtitleColor,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.55),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ThemeOptionTile extends StatelessWidget {
+  final String label;
+  final String description;
+  final Color swatch;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ThemeOptionTile({
+    required this.label,
+    required this.description,
+    required this.swatch,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      leading: Container(
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: swatch,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.25),
+          ),
+        ),
+      ),
+      title: Text(label, style: theme.textTheme.titleMedium),
+      subtitle: Text(description, style: theme.textTheme.bodySmall),
+      trailing: selected
+          ? const Icon(Icons.check_circle_rounded, color: ArcColors.brandSky)
+          : null,
+      onTap: onTap,
     );
   }
 }

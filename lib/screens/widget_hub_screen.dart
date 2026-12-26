@@ -268,7 +268,7 @@ class _WidgetHubScreenState extends State<WidgetHubScreen> {
                             color: ArcColors.violet,
                             onTap: () {
                               state.toggleMiniWidgetMode();
-                              state.setTab(4);
+                              state.setDestination(AppDestination.journal);
                             },
                           ),
                         ],
@@ -285,7 +285,7 @@ class _WidgetHubScreenState extends State<WidgetHubScreen> {
                   trailing: TextButton(
                     onPressed: () {
                       state.toggleMiniWidgetMode();
-                      state.setTab(0);
+                      state.setDestination(AppDestination.today);
                     },
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                     child: const Text('Open'),

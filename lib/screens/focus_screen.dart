@@ -21,43 +21,47 @@ class FocusScreen extends StatelessWidget {
 
   Future<void> _pickCustomMinutes(BuildContext context, AppState state) async {
     final ctrl = TextEditingController(text: state.customFocusMinutes.toString());
-    final picked = await showDialog<int>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Custom Timer (minutes)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(hintText: 'Minutes (e.g. 15, 35, 45)'),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [10, 15, 20, 35, 45, 60].map((m) {
-                return ActionChip(
-                  label: Text('${m}m'),
-                  onPressed: () => Navigator.pop(ctx, m),
-                );
-              }).toList(),
+    try {
+      final picked = await showDialog<int>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Custom Timer (minutes)'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(hintText: 'Minutes (e.g. 15, 35, 45)'),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [10, 15, 20, 35, 45, 60].map((m) {
+                  return ActionChip(
+                    label: Text('${m}m'),
+                    onPressed: () => Navigator.pop(ctx, m),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, int.tryParse(ctrl.text.trim())),
+              child: const Text('Set'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, int.tryParse(ctrl.text.trim())),
-            child: const Text('Set'),
-          ),
-        ],
-      ),
-    );
-    if (picked != null && picked > 0) {
-      state.selectFocusMode(FocusMode.custom, customMinutes: picked);
+      );
+      if (picked != null && picked > 0) {
+        state.selectFocusMode(FocusMode.custom, customMinutes: picked);
+      }
+    } finally {
+      ctrl.dispose();
     }
   }
 
@@ -65,15 +69,18 @@ class FocusScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
+    final isDesktop = MediaQuery.of(context).size.width >= 760;
     final recent = state.recentlyCompletedSession;
     final todaySessions = state.focusSessionsForDay(DateTime.now());
 
     return ArcPageScroll(
       children: [
-        Text('TIMER', style: theme.textTheme.labelMedium),
-        const SizedBox(height: 4),
-        Text('Focus', style: theme.textTheme.headlineMedium),
-        const SizedBox(height: 18),
+        if (isDesktop) ...[
+          Text('TIMER', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          Text('Focus', style: theme.textTheme.headlineMedium),
+          const SizedBox(height: 18),
+        ],
 
         // Completion Banner: 5m -> Extend to 25m (+20m remaining) + optional Energy tag
         if (recent != null) ...[

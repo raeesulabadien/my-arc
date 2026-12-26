@@ -3,8 +3,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_arc/main.dart';
 import 'package:my_arc/services/local_store.dart';
+import 'package:my_arc/services/nlp_parser.dart';
 import 'package:my_arc/services/sound_service.dart';
 import 'package:my_arc/state/app_state.dart';
+import 'package:my_arc/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,12 +15,19 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     SoundService.enabled = false;
+    SoundService.testSilentOverride = true;
+    WidgetController.hitTestWarningShouldBeFatal = true;
+  });
+
+  tearDown(() {
+    WidgetController.hitTestWarningShouldBeFatal = false;
   });
 
   Future<AppState> pumpMyArc(
     WidgetTester tester, {
     required Size size,
     EdgeInsets padding = EdgeInsets.zero,
+    TextScaler textScaler = TextScaler.noScaling,
     bool? forceShowOnboarding,
   }) async {
     tester.view.physicalSize = size;
@@ -31,7 +40,11 @@ void main() {
 
     await tester.pumpWidget(
       MediaQuery(
-        data: MediaQueryData(size: size, padding: padding),
+        data: MediaQueryData(
+          size: size,
+          padding: padding,
+          textScaler: textScaler,
+        ),
         child: ChangeNotifierProvider.value(
           value: state,
           child: const MyArcApp(),
@@ -42,70 +55,144 @@ void main() {
     return state;
   }
 
-  testWidgets('Desktop (1280x800): Full click-through across Tasks+Habits, Notes, Calendar, Focus, Widget Hub & Settings',
+  testWidgets(
+      'Desktop (1280x800): Realistic end-to-end journey across Today, Tasks (Inbox/Upcoming/Projects), Calendar, Notes, Habits, Focus, Journal & Settings',
       (tester) async {
     final state = await pumpMyArc(tester, size: const Size(1280, 800));
 
-    // 1. Unified Tasks tab renders cleanly
-    expect(find.text('DAILY HIGHLIGHTS'), findsOneWidget);
+    // 1. Today shows tasks & compact schedule above the fold
+    expect(find.text('TODAY'), findsOneWidget);
     expect(find.text('PDC Class'), findsOneWidget);
 
-    // Filter by Study shows dedicated Study Workspace Banner & preserves Daily Arc %
-    final initialArc = state.todayArcProgress;
-    await tester.tap(find.text('Study').first);
-    await tester.pumpAndSettle();
-    expect(find.text('Study Workspace'), findsOneWidget);
-    expect(state.todayArcProgress, initialArc);
-    await tester.tap(find.text('All').first);
-    await tester.pumpAndSettle();
-
-    // Open Quick-Add, type a priority task, submit
+    // Quick Add without date defaults sensibly to Inbox
     await tester.tap(find.byTooltip('Quick Add (Ctrl+K)'));
     await tester.pumpAndSettle();
-    expect(find.text('Add your task...'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Audit test task tomorrow 4pm p1 #work');
+    expect(find.text('Inbox'), findsWidgets);
+    await tester.enterText(find.byType(TextField), 'Draft Q3 roadmap #work');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
     expect(
-      state.activeTasks.any((t) => t.title == 'Audit test task' && t.priority == 1),
+      state.inboxTasks.any((t) => t.title == 'Draft Q3 roadmap'),
       isTrue,
     );
 
-    // Switch to integrated Habits scope inside Unified Tasks hub
-    await tester.tap(find.text('Habits'));
+    // Quick Add with date + priority lands in Upcoming
+    await tester.tap(find.byTooltip('Quick Add (Ctrl+K)'));
     await tester.pumpAndSettle();
-    expect(find.text('Habits & Deen'), findsOneWidget);
+    await tester.enterText(
+      find.byType(TextField),
+      'Audit test task tomorrow 4pm p1 #work',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(
+      state.upcomingTasks
+          .any((t) => t.title == 'Audit test task' && t.priority == 1),
+      isTrue,
+    );
+
+    // Complete & Undo a task on Today
+    await tester.tap(find.bySemanticsLabel('Complete Read 15 pages of current book'));
+    await tester.pumpAndSettle();
+    expect(
+      state.todayDueTasks.any((t) => t.title == 'Read 15 pages of current book'),
+      isFalse,
+    );
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(
+      state.todayDueTasks.any((t) => t.title == 'Read 15 pages of current book'),
+      isTrue,
+    );
+
+    // Edit a task via detail sheet
+    await tester.tap(find.text('Review PDC lecture notes & slides'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start 5m Focus'), findsOneWidget);
+    await tester.tap(find.text('Save Changes'));
+    await tester.pumpAndSettle();
+
+    // 2. Tasks hub: Inbox -> Upcoming -> Projects -> Study Workspace
+    await tester.tap(find.text('Tasks').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Draft Q3 roadmap'), findsOneWidget);
+    await tester.tap(find.text('Upcoming'));
+    await tester.pumpAndSettle();
+    expect(find.text('Audit test task'), findsOneWidget);
+    await tester.tap(find.text('Projects'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Study').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Study Workspace'), findsOneWidget);
+
+    // 3. Calendar: Side-by-side Month + Selected Day agenda above the fold, switch dates & views
+    await tester.tap(find.text('Calendar').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Month'), findsOneWidget);
+    expect(find.text('PDC Class'), findsOneWidget);
+    // Switch to next day via Day view -> Next -> verify date changes -> back to Today
+    await tester.tap(find.text('Day'));
+    await tester.pumpAndSettle();
+    expect(find.text('TIMELINE'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Audit test task'), findsOneWidget);
+    await tester.tap(find.text('Today').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Month'));
+    await tester.pumpAndSettle();
+
+    // 4. Notes: Create, Save, and Reopen a note in full-screen editor
+    await tester.tap(find.text('Notes').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Ideas & Readwise Captures'), findsOneWidget);
+    await tester.tap(find.text('New Note'));
+    await tester.pumpAndSettle();
+    final noteFields = find.byType(TextField);
+    await tester.enterText(noteFields.at(0), 'Architecture Notes');
+    await tester.enterText(noteFields.at(1), '> Clarity beats clutter.');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      state.allActiveNotesUnfiltered.any((n) => n.title == 'Architecture Notes'),
+      isTrue,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Architecture Notes'),
+      250,
+      scrollable: find.descendant(
+        of: find.byType(ListView).first,
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Architecture Notes'), findsOneWidget);
+    await tester.tap(find.text('Architecture Notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('> Clarity beats clutter.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Save & Back'));
+    await tester.pumpAndSettle();
+
+    // 5. Habits & Deen via Desktop sidebar
+    await tester.tap(find.text('Habits & Deen').first);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('+ Rubah (¼)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('+ Rubah (¼)'));
     await tester.pumpAndSettle();
     expect(state.habitAllTimeTotal('habit_quran'), 0.25);
 
-    // 2. Notes & Web Catcher tab
-    await tester.tap(find.text('Notes').first);
-    await tester.pumpAndSettle();
-    expect(find.text('THOUGHT CATCHER & CLIPS'), findsOneWidget);
-    expect(find.text('Ideas & Readwise Captures'), findsOneWidget);
-
-    // 3. Calendar tab: Month -> Week -> Day views render with zero overflow
-    await tester.tap(find.text('Calendar'));
-    await tester.pumpAndSettle();
-    expect(find.text('Month'), findsOneWidget);
-    await tester.tap(find.text('Week'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Day'));
-    await tester.pumpAndSettle();
-    expect(find.text('TIMELINE'), findsOneWidget);
-
-    // 4. Focus tab: selecting 25m Pomodoro does NOT auto-start; 5m finish offers Extend to 25m
-    await tester.tap(find.text('Focus'));
+    // 6. Focus: selecting 25m Pomodoro does NOT auto-start; 5m finish offers Extend to 25m
+    await tester.tap(find.text('Focus').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('25m Pomodoro'));
     await tester.pumpAndSettle();
     expect(state.isFocusRunning, isFalse);
     expect(find.text('25:00'), findsOneWidget);
-
     await tester.tap(find.text('5m Start'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start'));
@@ -115,21 +202,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Extend to 25m (+20m left)'), findsOneWidget);
 
-    // 5. Widget Companion Hub opens and returns cleanly
-    await tester.tap(find.byTooltip('Widget Hub (Ctrl+Shift+M)'));
+    // 7. Journal: Setup synthetic encrypted vault, write full-screen entry, reopen it
+    await tester.tap(find.text('Journal').first);
     await tester.pumpAndSettle();
-    expect(find.text('My Arc • Widget Hub'), findsOneWidget);
-    await tester.tap(find.text('Full App'));
+    expect(find.text('Lock Your Journal'), findsOneWidget);
+    await tester.runAsync(() => state.setupJournalVault('synthetic-vault-pass'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Write'));
+    await tester.pumpAndSettle();
+    final jFields = find.byType(TextField);
+    await tester.enterText(jFields.at(0), 'Quiet Evening Entry');
+    await tester.enterText(jFields.at(1), 'Focused and grateful today.');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quiet Evening Entry'), findsOneWidget);
+    await tester.tap(find.text('Quiet Evening Entry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Focused and grateful today.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to Entries'));
     await tester.pumpAndSettle();
 
-    // 6. Settings tab: toggle Light Mode & Battery Saving Mode
-    await tester.tap(find.text('Settings'));
+    // 8. Hierarchical Settings: Theme -> Light, General -> Battery Saving Mode
+    await tester.tap(find.text('Settings').first);
     await tester.pumpAndSettle();
-    expect(find.text('Battery Saving Mode'), findsOneWidget);
+    await tester.tap(find.text('Theme'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
     expect(state.themeMode, ThemeMode.light);
-    await tester.ensureVisible(find.text('Battery Saving Mode'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('General'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Battery Saving Mode'));
     await tester.pumpAndSettle();
@@ -137,46 +240,168 @@ void main() {
   });
 
   testWidgets(
-      'Mobile Android Notch (390x844 + top camera cutout): Zero overflow across all 5 tabs',
+      'Phone Android Notch (390x844 + cutout): Today, Tasks, Calendar, Notes, More & Back navigation with FAB clearance and fatal hit-test checks',
       (tester) async {
-    await pumpMyArc(
+    final state = await pumpMyArc(
       tester,
       size: const Size(390, 844),
       padding: const EdgeInsets.only(top: 44, bottom: 28),
     );
 
-    // Tasks + integrated Habits scope
-    expect(find.text('My Arc'), findsOneWidget);
-    await tester.tap(find.text('Habits'));
-    await tester.pumpAndSettle();
-    expect(find.text('Habits & Deen'), findsOneWidget);
+    // Verify exact 5 phone destinations in NavigationBar
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('Today')), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('Tasks')), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('Calendar')), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('Notes')), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('More')), findsOneWidget);
 
-    // Notes tab
-    await tester.tap(find.text('Notes'));
-    await tester.pumpAndSettle();
-    expect(find.text('THOUGHT CATCHER & CLIPS'), findsOneWidget);
+    // Verify Habits & Deen Open action does not overlap the bottom-right FAB
+    // and is tappable in both Dark and Light themes at 390x844
+    Future<void> verifyHabitsOpenClearOfFab() async {
+      await tester.ensureVisible(find.text('Open'));
+      await tester.pumpAndSettle();
+      final openRect = tester.getRect(find.text('Open'));
+      final fabRect = tester.getRect(find.byType(FloatingActionButton));
+      expect(openRect.overlaps(fabRect), isFalse);
+      expect(openRect.right, lessThan(fabRect.left));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(state.destination, AppDestination.habits);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(state.destination, AppDestination.today);
+    }
 
-    // Calendar (Month, Week, Day)
-    await tester.tap(find.text('Calendar'));
+    await verifyHabitsOpenClearOfFab();
+    await state.setThemePreset(ArcThemePreset.light);
+    await tester.pumpAndSettle();
+    await verifyHabitsOpenClearOfFab();
+    await state.setThemePreset(ArcThemePreset.dark);
+    await tester.pumpAndSettle();
+
+    // Verify Today preserves scroll position when navigating to Calendar and back
+    final todayList = find.byType(ListView).first;
+    await tester.drag(todayList, const Offset(0, -140));
+    await tester.pumpAndSettle();
+    final scrolledOffset = tester
+        .state<ScrollableState>(find.descendant(
+            of: todayList, matching: find.byType(Scrollable)))
+        .position
+        .pixels;
+    expect(scrolledOffset, greaterThan(40));
+    await tester.tap(find.descendant(
+        of: find.byType(NavigationBar), matching: find.text('Calendar')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(NavigationBar), matching: find.text('Today')));
+    await tester.pumpAndSettle();
+    final restoredOffset = tester
+        .state<ScrollableState>(find.descendant(
+            of: find.byType(ListView).first, matching: find.byType(Scrollable)))
+        .position
+        .pixels;
+    expect(restoredOffset, closeTo(scrolledOffset, 1.0));
+
+    // Today: open lower task details clear of FAB, close cleanly
+    await tester.tap(find.text('Review PDC lecture notes & slides'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save Changes'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+
+    // Shortcut to Habits & Deen from Today + Back navigation returns cleanly
+    await tester.ensureVisible(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quran Recitation'), findsOneWidget);
+    await tester.ensureVisible(find.text('+ Rubah (¼)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ Rubah (¼)'));
+    await tester.pumpAndSettle();
+    expect(state.habitAllTimeTotal('habit_quran'), 0.25);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(state.destination, AppDestination.today);
+
+    // Tasks tab (Inbox, Upcoming, Projects)
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Tasks')));
+    await tester.pumpAndSettle();
+    expect(find.text('Inbox is clear'), findsOneWidget);
+    await tester.tap(find.text('Projects'));
+    await tester.pumpAndSettle();
+    expect(find.text('Study'), findsOneWidget);
+
+    // Calendar tab
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Calendar')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Week'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Day'));
     await tester.pumpAndSettle();
 
-    // Focus
+    // Notes tab: scroll card clear of FAB & open Note Actions popup menu
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Notes')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Note Actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Convert to Task'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 120));
+    await tester.pumpAndSettle();
+
+    // More tab: navigate to Focus, Journal, and Settings with Back arrow
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('More')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Focus'));
     await tester.pumpAndSettle();
     expect(find.text('Start'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
 
-    // Journal
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();
     expect(find.text('Lock Your Journal'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Personalization'), findsOneWidget);
   });
 
   testWidgets(
-      'First-run Welcome -> 3 Motivational Quote Screens -> 5-Step App Tour completes cleanly',
+      'Narrow Phone (360x740) + Large Text Scaling (1.4x) + Very Long Titles: Zero overflows',
+      (tester) async {
+    final state = await pumpMyArc(
+      tester,
+      size: const Size(360, 740),
+      padding: const EdgeInsets.only(top: 36, bottom: 20),
+      textScaler: const TextScaler.linear(1.4),
+    );
+
+    // Seed long title & overdue item on synthetic fixture
+    final yesterday = DateTime.now().subtract(const Duration(days: 1));
+    await state.addTaskFromParsed(
+      NlpTaskParser.parse(
+        'Prepare comprehensive parallel distributed computing distributed consensus architecture summary slides for seminar p1 #study',
+      ),
+      defaultDueDate: DateTime(yesterday.year, yesterday.month, yesterday.day),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('OVERDUE'), findsOneWidget);
+
+    // Switch through Tasks, Calendar, Notes, More under 1.4x text scale
+    for (final label in const ['Tasks', 'Calendar', 'Notes', 'More']) {
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(label)));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets(
+      'Full-Screen Welcome -> 3 Motivational Quote Screens -> 5-Step App Tour completes cleanly',
       (tester) async {
     final state = await pumpMyArc(
       tester,
@@ -190,18 +415,16 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
-    // 3 Motivational Quote screens
-    expect(find.text('MOMENTUM • 1 / 3'), findsOneWidget);
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-    expect(find.text('RHYTHM • 2 / 3'), findsOneWidget);
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-    expect(find.text('CLARITY • 3 / 3'), findsOneWidget);
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
+    for (final badge in const [
+      'MOMENTUM • 1 / 3',
+      'RHYTHM • 2 / 3',
+      'CLARITY • 3 / 3',
+    ]) {
+      expect(find.text(badge), findsOneWidget);
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+    }
 
-    // 5 Interactive App Tour screens
     for (var i = 1; i <= 5; i++) {
       expect(find.text('APP TOUR • $i / 5'), findsOneWidget);
       await tester.tap(find.text(i == 5 ? 'Start My Arc' : 'Next'));
@@ -211,6 +434,6 @@ void main() {
     expect(state.showOnboardingFlow, isFalse);
     expect(state.onboardingCompleted, isTrue);
     expect(state.userName, 'Raees');
-    expect(find.text('DAILY HIGHLIGHTS'), findsOneWidget);
+    expect(find.text('TODAY'), findsOneWidget);
   });
 }

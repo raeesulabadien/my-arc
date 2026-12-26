@@ -481,11 +481,11 @@ class _JournalScreenState extends State<JournalScreen> {
   }
 
   Future<void> _openEditor(BuildContext context, {JournalEntry? existing}) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _JournalEditorSheet(existing: existing),
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _JournalEditorSheet(existing: existing),
+      ),
     );
   }
 }
@@ -589,193 +589,255 @@ class _JournalEditorSheetState extends State<_JournalEditorSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final dateHeader = DateFormat('EEEE, MMMM d · h:mm a')
+        .format((widget.existing?.createdAt ?? DateTime.now()).toLocal());
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 680),
-          child: Container(
-            margin: const EdgeInsets.all(14),
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: theme.colorScheme.outline),
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      appBar: AppBar(
+        backgroundColor: theme.scaffoldBackgroundColor,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          tooltip: 'Back to Entries',
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        title: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: ArcColors.violet.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.lock_rounded, size: 12, color: ArcColors.violet),
+              SizedBox(width: 5),
+              Text(
+                'AES-256 · Auto-locks',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: ArcColors.violet,
+                ),
+              ),
+            ],
+          ),
+        ),
+        centerTitle: true,
+        actions: [
+          if (widget.existing != null)
+            IconButton(
+              onPressed: _delete,
+              tooltip: 'Delete Entry',
+              icon: const Icon(Icons.delete_outline_rounded,
+                  size: 20, color: ArcColors.coral),
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: TextButton(
+              onPressed: _save,
+              child: const Text(
+                'Save',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: ArcColors.violet,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Distraction-free Day One digital paper writing canvas
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 740),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.lock_rounded, size: 14, color: ArcColors.violet),
-                      const SizedBox(width: 6),
                       Text(
-                        'ENCRYPTED ENTRY • $_wordCount WORDS',
-                        style: theme.textTheme.labelMedium,
-                      ),
-                      const Spacer(),
-                      if (widget.existing != null)
-                        IconButton(
-                          onPressed: _delete,
-                          tooltip: 'Delete',
-                          icon: const Icon(Icons.delete_outline_rounded,
-                              size: 19, color: ArcColors.coral),
-                          visualDensity: VisualDensity.compact,
+                        dateHeader.toUpperCase(),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          letterSpacing: 0.7,
                         ),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close_rounded, size: 19),
-                        visualDensity: VisualDensity.compact,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _titleCtrl,
-                    autofocus: widget.existing == null,
-                    style: theme.textTheme.headlineMedium?.copyWith(fontSize: 22),
-                    decoration: const InputDecoration(
-                      hintText: 'Entry title...',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _bodyCtrl,
-                    maxLines: 11,
-                    minLines: 6,
-                    style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
-                    decoration: const InputDecoration(
-                      hintText: 'Write freely and privately...',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final tag in EnergyTag.values)
-                        InkWell(
-                          onTap: () => setState(
-                            () => _energyTag = _energyTag == tag ? null : tag,
-                          ),
-                          borderRadius: BorderRadius.circular(9),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _energyTag == tag
-                                  ? ArcColors.violet.withValues(alpha: 0.16)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(9),
-                              border: Border.all(
-                                color: _energyTag == tag
-                                    ? ArcColors.violet
-                                    : theme.colorScheme.outline,
-                              ),
-                            ),
-                            child: Text(
-                              switch (tag) {
-                                EnergyTag.energized => '⚡ Energized',
-                                EnergyTag.neutral => '😌 Neutral',
-                                EnergyTag.drained => '🔋 Drained',
-                              },
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _titleCtrl,
+                        autofocus: widget.existing == null,
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
                         ),
-                    ],
-                  ),
-                  if (_photos.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      height: 88,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _photos.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (_, i) {
-                          final p = _photos[i];
-                          return Stack(
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(11),
-                                child: Image.memory(
-                                  base64Decode(p.bytesBase64),
-                                  width: 88,
-                                  height: 88,
-                                  cacheWidth: 240,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                              Positioned(
-                                top: 4,
-                                right: 4,
-                                child: GestureDetector(
-                                  onTap: () => setState(() => _photos.removeAt(i)),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(2),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.black54,
-                                      shape: BoxShape.circle,
+                        decoration: const InputDecoration(
+                          hintText: 'Entry title...',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _bodyCtrl,
+                        maxLines: null,
+                        minLines: 14,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontSize: 16,
+                          height: 1.68,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Write freely and privately...',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                      if (_photos.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        SizedBox(
+                          height: 92,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _photos.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (_, i) {
+                              final p = _photos[i];
+                              return Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: Image.memory(
+                                      base64Decode(p.bytesBase64),
+                                      width: 92,
+                                      height: 92,
+                                      cacheWidth: 240,
+                                      fit: BoxFit.cover,
                                     ),
-                                    child: const Icon(Icons.close_rounded,
-                                        size: 14, color: Colors.white),
+                                  ),
+                                  Positioned(
+                                    top: 4,
+                                    right: 4,
+                                    child: GestureDetector(
+                                      onTap: () =>
+                                          setState(() => _photos.removeAt(i)),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(2),
+                                        decoration: const BoxDecoration(
+                                          color: Colors.black54,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(Icons.close_rounded,
+                                            size: 14, color: Colors.white),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      VoiceNotesBar(
+                        voiceNotes: _voiceNotes,
+                        compact: true,
+                        onChanged: (list) =>
+                            setState(() => _voiceNotes = list),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Quiet Day One bottom bar (Photo, Energy Tag, Word Count)
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.scaffoldBackgroundColor,
+                border: Border(
+                  top: BorderSide(
+                    color: theme.colorScheme.outline.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: _pickPhoto,
+                    tooltip: 'Add Photo',
+                    icon: const Icon(Icons.photo_outlined, size: 20),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final tag in EnergyTag.values)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () =>
+                                      _energyTag = _energyTag == tag ? null : tag,
+                                ),
+                                borderRadius: BorderRadius.circular(9),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: _energyTag == tag
+                                        ? ArcColors.violet
+                                            .withValues(alpha: 0.16)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(9),
+                                    border: Border.all(
+                                      color: _energyTag == tag
+                                          ? ArcColors.violet
+                                          : theme.colorScheme.outline
+                                              .withValues(alpha: 0.6),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    switch (tag) {
+                                      EnergyTag.energized => '⚡ Energized',
+                                      EnergyTag.neutral => '😌 Neutral',
+                                      EnergyTag.drained => '🔋 Drained',
+                                    },
+                                    style: theme.textTheme.bodySmall
+                                        ?.copyWith(fontSize: 12),
                                   ),
                                 ),
                               ),
-                            ],
-                          );
-                        },
+                            ),
+                        ],
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 14),
-                  VoiceNotesBar(
-                    voiceNotes: _voiceNotes,
-                    onChanged: (list) => setState(() => _voiceNotes = list),
                   ),
-                  const SizedBox(height: 14),
-                  const Divider(),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _pickPhoto,
-                        icon: const Icon(Icons.photo_outlined, size: 16),
-                        label: const Text('Photo'),
-                      ),
-                      const Spacer(),
-                      FilledButton.icon(
-                        onPressed: _save,
-                        icon: const Icon(Icons.lock_rounded, size: 15),
-                        label: const Text('Encrypt & Save'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ArcColors.violet,
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
-                    ],
+                  const SizedBox(width: 8),
+                  Text(
+                    '$_wordCount words',
+                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
                   ),
                 ],
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

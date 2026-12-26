@@ -69,7 +69,14 @@ class EventCard extends StatelessWidget {
                             Icon(Icons.schedule_rounded,
                                 size: 12.5, color: theme.textTheme.bodySmall?.color),
                             const SizedBox(width: 4),
-                            Text(event.formattedTimeRange, style: theme.textTheme.bodySmall),
+                            Flexible(
+                              child: Text(
+                                event.formattedTimeRange,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ),
                           ],
                         ),
                         if (event.location.isNotEmpty)
@@ -79,11 +86,15 @@ class EventCard extends StatelessWidget {
                               const Icon(Icons.place_outlined,
                                   size: 12.5, color: ArcColors.teal),
                               const SizedBox(width: 3),
-                              Text(
-                                event.location,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: ArcColors.teal,
-                                  fontWeight: FontWeight.w600,
+                              Flexible(
+                                child: Text(
+                                  event.location,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: ArcColors.teal,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ],
@@ -95,10 +106,14 @@ class EventCard extends StatelessWidget {
                               const Icon(Icons.repeat_rounded,
                                   size: 11.5, color: ArcColors.emerald),
                               const SizedBox(width: 3),
-                              Text(
-                                event.recurrence.name,
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: ArcColors.emerald),
+                              Flexible(
+                                child: Text(
+                                  event.recurrence.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall
+                                      ?.copyWith(color: ArcColors.emerald),
+                                ),
                               ),
                             ],
                           ),

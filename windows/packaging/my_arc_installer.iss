@@ -1,9 +1,9 @@
 #define MyAppName "My Arc"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "My Arc"
 #define MyAppExeName "my_arc.exe"
 #define MyAppAumid "com.myarc.MyArc"
-#define MyAppToastClsid "{d4b0f3e1-9a14-4f2c-8c6a-5b2e8e9d4c11}"
+#define MyAppToastClsid "d4b0f3e1-9a14-4f2c-8c6a-5b2e8e9d4c11"
 
 [Setup]
 AppId={{8E9D4C11-5B2E-4F2C-8C6A-D4B0F3E19A14}

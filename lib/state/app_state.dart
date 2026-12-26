@@ -37,6 +37,23 @@ class TaskToggleResult {
 
 enum GlobalSearchKind { task, note, event, habit }
 
+/// Top-level app destinations shared across Phone (Today, Tasks, Calendar, Notes, More + sub-views)
+/// and Desktop (persistent sidebar exposing every area + Projects, with Settings secondary).
+enum AppDestination {
+  today,
+  tasks,
+  calendar,
+  notes,
+  habits,
+  focus,
+  journal,
+  settings,
+  more,
+}
+
+/// Focused sub-scopes inside the dedicated Tasks hub.
+enum TasksHubScope { inbox, upcoming, all, projects }
+
 class GlobalSearchHit {
   final GlobalSearchKind kind;
   final String id;
@@ -103,6 +120,9 @@ class AppState extends ChangeNotifier {
   String _userPhotoUrl = '';
   String? _selectedProjectFilter;
   DateTime? _lastSyncedAt;
+  SyncStatus? _lastSyncStatus;
+  String? _lastSyncError;
+  String _lastSyncMessage = '';
   bool _syncInFlight = false;
   bool _isManualSyncing = false;
   int _localRevision = 0;
@@ -126,8 +146,10 @@ class AppState extends ChangeNotifier {
   String _activeFocusTitle = '5-Minute Momentum Start';
   FocusSession? _recentlyCompletedSession;
 
-  // 0: Tasks (Unified Tasks + Habits), 1: Notes, 2: Calendar, 3: Focus, 4: Journal, 5: Settings
-  int _selectedTab = 0;
+  // Unified destination & back-navigation history
+  AppDestination _destination = AppDestination.today;
+  TasksHubScope _tasksHubScope = TasksHubScope.inbox;
+  final List<AppDestination> _navHistory = [];
 
   AppState(this._store);
 
@@ -197,7 +219,7 @@ class AppState extends ChangeNotifier {
     final utc = now.toUtc();
     _tasks = [
       TaskItem(
-        id: _uuid.v4(),
+        id: 'starter_task_quran',
         title: 'Recite Quran — Rubah (¼ Para)',
         dueDate: today,
         dueTimeMinutes: 6 * 60 + 30,
@@ -208,7 +230,7 @@ class AppState extends ChangeNotifier {
         updatedAt: utc,
       ),
       TaskItem(
-        id: _uuid.v4(),
+        id: 'starter_task_book',
         title: 'Read 15 pages of current book',
         dueDate: today,
         dueTimeMinutes: 20 * 60,
@@ -218,7 +240,7 @@ class AppState extends ChangeNotifier {
         updatedAt: utc,
       ),
       TaskItem(
-        id: _uuid.v4(),
+        id: 'starter_task_pdc',
         title: 'Review PDC lecture notes & slides',
         dueDate: today,
         project: 'study',
@@ -243,7 +265,7 @@ class AppState extends ChangeNotifier {
     final utc = now.toUtc();
     _events = [
       CalendarEvent(
-        id: _uuid.v4(),
+        id: 'starter_event_pdc',
         title: 'PDC Class',
         date: today,
         startTimeMinutes: 14 * 60,
@@ -312,7 +334,7 @@ class AppState extends ChangeNotifier {
     final utc = DateTime.now().toUtc();
     _notes = [
       NoteItem(
-        id: _uuid.v4(),
+        id: 'starter_note_welcome',
         title: 'Ideas & Readwise Captures',
         body: '## Quick Catcher\n'
             '> "We are what we repeatedly do. Excellence, then, is not an act, but a habit."\n\n'
@@ -353,6 +375,15 @@ class AppState extends ChangeNotifier {
   String get userEmail => _userEmail;
   String get userPhotoUrl => _userPhotoUrl;
   DateTime? get lastSyncedAt => _lastSyncedAt;
+  SyncStatus? get lastSyncStatus => _lastSyncStatus;
+  String? get lastSyncError => _lastSyncError;
+  String get lastSyncMessage => _lastSyncMessage;
+  bool get hasSyncIssue =>
+      _googleConnected &&
+      (_lastSyncError != null ||
+          _lastSyncStatus == SyncStatus.needsUnlock ||
+          _lastSyncStatus == SyncStatus.needsCreate ||
+          _lastSyncStatus == SyncStatus.signInRequired);
   /// Only true during a user-initiated sync so quiet background auto-sync never spins the UI.
   bool get isSyncing => _isManualSyncing;
   bool get googleConnected => _googleConnected;
@@ -495,7 +526,10 @@ class AppState extends ChangeNotifier {
       lockJournalVault();
     }
   }
-  int get selectedTab => _selectedTab;
+  AppDestination get destination => _destination;
+  TasksHubScope get tasksHubScope => _tasksHubScope;
+  bool get canGoBack => _navHistory.isNotEmpty;
+  int get selectedTab => _destination.index;
   String? get selectedProjectFilter => _selectedProjectFilter;
   List<ProjectTag> get projects => List.unmodifiable(_projects);
   List<HabitItem> get activeHabits => _habits.where((h) => !h.isDeleted).toList();
@@ -537,7 +571,8 @@ class AppState extends ChangeNotifier {
     return project.toLowerCase() == _selectedProjectFilter!.toLowerCase();
   }
 
-  List<CalendarEvent> get todayEvents => eventsForDay(_todayDate);
+  List<CalendarEvent> get todayEvents =>
+      eventsForDay(_todayDate, applyFilter: false);
 
   List<CalendarEvent> eventsForDay(DateTime day, {bool applyFilter = true}) {
     final list = activeEvents
@@ -558,15 +593,59 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
-  /// Active (incomplete) tasks for Today — completed and future recurring tasks
-  /// are intentionally kept out of the main focus list so the screen stays calm.
+  /// Unscheduled active captures (true Inbox: dueDate == null).
+  List<TaskItem> get inboxTasks {
+    final list = activeTasks.where((t) {
+      if (t.isCompleted) return false;
+      return t.dueDate == null;
+    }).toList();
+    list.sort((a, b) {
+      if (a.priority != b.priority) return a.priority.compareTo(b.priority);
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return list;
+  }
+
+  /// Overdue scheduled active tasks (dueDate strictly before today).
+  List<TaskItem> get overdueTasks {
+    final today = _todayDate;
+    final list = activeTasks.where((t) {
+      if (t.isCompleted || t.dueDate == null) return false;
+      return t.isBeforeDay(today);
+    }).toList();
+    list.sort((a, b) {
+      final dc = a.dueDate!.compareTo(b.dueDate!);
+      if (dc != 0) return dc;
+      return a.priority.compareTo(b.priority);
+    });
+    return list;
+  }
+
+  /// Active tasks scheduled specifically for Today (highlights first, then priority, then time).
+  List<TaskItem> get todayDueTasks {
+    final today = _todayDate;
+    final list = activeTasks.where((t) {
+      if (t.isCompleted || t.dueDate == null) return false;
+      return t.isDueOn(today);
+    }).toList();
+    list.sort((a, b) {
+      if (a.isHighlight != b.isHighlight) return a.isHighlight ? -1 : 1;
+      if (a.priority != b.priority) return a.priority.compareTo(b.priority);
+      final aTime = a.dueTimeMinutes ?? 9999;
+      final bTime = b.dueTimeMinutes ?? 9999;
+      return aTime.compareTo(bTime);
+    });
+    return list;
+  }
+
+  /// Active (incomplete) non-highlight tasks due today or overdue matching active filter.
   List<TaskItem> get todayTasks {
     final today = _todayDate;
     final list = activeTasks.where((t) {
       if (!_matchesProject(t.project)) return false;
       if (t.isCompleted) return false;
       if (t.isHighlight) return false;
-      return t.dueDate == null || t.isDueOn(today) || t.isBeforeDay(today);
+      return t.dueDate != null && (t.isDueOn(today) || t.isBeforeDay(today));
     }).toList();
 
     list.sort((a, b) {
@@ -594,7 +673,7 @@ class AppState extends ChangeNotifier {
   List<TaskItem> get upcomingTasks {
     final today = _todayDate;
     final list = activeTasks.where((t) {
-      if (!_matchesProject(t.project) || t.isCompleted || t.dueDate == null) return false;
+      if (t.isCompleted || t.dueDate == null) return false;
       final d = DateTime(t.dueDate!.year, t.dueDate!.month, t.dueDate!.day);
       return d.isAfter(today);
     }).toList();
@@ -761,6 +840,9 @@ class AppState extends ChangeNotifier {
     _pendingRemoteVault = null;
     _googleConnected = false;
     _lastSyncedAt = null;
+    _lastSyncStatus = null;
+    _lastSyncError = null;
+    _lastSyncMessage = '';
     await updateProfile(name: _userName, email: '', photoUrl: '');
   }
 
@@ -782,6 +864,13 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  SyncResult _recordSyncResult(SyncResult res) {
+    _lastSyncStatus = res.status;
+    _lastSyncMessage = res.message;
+    _lastSyncError = res.status == SyncStatus.ok ? null : res.message;
+    return res;
+  }
+
   Future<SyncResult> syncWithGoogleDrive({bool silent = false}) async {
     if (_syncInFlight) return const SyncResult(SyncStatus.error, 'Sync already in progress');
     _syncInFlight = true;
@@ -794,9 +883,9 @@ class AppState extends ChangeNotifier {
       var accessToken = await _googleAuth.getAccessToken();
       if (accessToken == null) {
         _googleConnected = await _googleAuth.hasSession();
-        return _googleConnected
-            ? const SyncResult(SyncStatus.error, 'You appear to be offline. Will sync when connected.')
-            : const SyncResult(SyncStatus.signInRequired, 'Google session expired. Please sign in again.');
+        return _recordSyncResult(_googleConnected
+            ? const SyncResult(SyncStatus.error, 'Offline — will retry sync when connected.')
+            : const SyncResult(SyncStatus.signInRequired, 'Google session expired. Please sign in again.'));
       }
 
       // Fetch remote envelope (with automatic 1x refresh retry if cached Android/Desktop token expired)
@@ -807,15 +896,15 @@ class AppState extends ChangeNotifier {
         accessToken = await _googleAuth.getAccessToken(forceRefresh: true);
         if (accessToken == null) {
           _googleConnected = await _googleAuth.hasSession();
-          return const SyncResult(
-              SyncStatus.signInRequired, 'Google session expired. Please sign in again.');
+          return _recordSyncResult(const SyncResult(
+              SyncStatus.signInRequired, 'Google session expired. Please sign in again.'));
         }
         envelope = await SyncEngine.fetchRemoteEnvelope(accessToken);
       }
 
       if (envelope != null && SyncEnvelope.schemaOf(envelope) > SyncEngine.schemaVersion) {
-        return const SyncResult(
-            SyncStatus.error, 'Your Drive data is from a newer My Arc. Please update this app.');
+        return _recordSyncResult(const SyncResult(
+            SyncStatus.error, 'Your Drive data is from a newer My Arc. Please update this app.'));
       }
 
       var key = await _syncKeys.loadKey();
@@ -827,13 +916,13 @@ class AppState extends ChangeNotifier {
         if (remote == null) {
           // No key here, or the Drive file uses a different key -> ask for passphrase.
           _pendingRemoteVault = SyncEnvelope.configOf(envelope);
-          return const SyncResult(SyncStatus.needsUnlock,
-              'Enter your sync passphrase (or Recovery Key) to unlock your Drive data.');
+          return _recordSyncResult(const SyncResult(SyncStatus.needsUnlock,
+              'Enter your sync passphrase (or Recovery Key) to unlock your Drive data.'));
         }
         config ??= SyncEnvelope.configOf(envelope);
       } else if (key == null || config == null) {
-        return const SyncResult(SyncStatus.needsCreate,
-            'Create a sync passphrase to encrypt your data before it goes to Drive.');
+        return _recordSyncResult(const SyncResult(SyncStatus.needsCreate,
+            'Create a sync passphrase to encrypt your data before it goes to Drive.'));
       }
 
       final merged = remote != null
@@ -854,11 +943,14 @@ class AppState extends ChangeNotifier {
       if (uploaded) {
         _lastSyncedAt = DateTime.now();
         if (!silent) SoundService.playComplete();
-        return const SyncResult(SyncStatus.ok, 'Synced securely with Google Drive');
+        return _recordSyncResult(
+            const SyncResult(SyncStatus.ok, 'Synced securely with Google Drive'));
       }
-      return const SyncResult(SyncStatus.error, 'Could not upload to Google Drive. Try again.');
-    } catch (_) {
-      return const SyncResult(SyncStatus.error, 'Sync failed. Your local data is safe.');
+      return _recordSyncResult(
+          const SyncResult(SyncStatus.error, 'Could not upload to Google Drive. Try again.'));
+    } catch (e) {
+      return _recordSyncResult(
+          SyncResult(SyncStatus.error, 'Sync failed (${e.runtimeType}). Your local data is safe.'));
     } finally {
       _syncInFlight = false;
       _isManualSyncing = false;
@@ -946,10 +1038,69 @@ class AppState extends ChangeNotifier {
 
   // --- Navigation, Settings, Profile & Projects ---
 
-  void setTab(int index) {
-    if (_selectedTab == index) return;
-    _selectedTab = index;
+  void setDestination(AppDestination dest, {bool recordHistory = true}) {
+    if (_destination == dest) return;
+    if (recordHistory) {
+      // Keep clean history for sub-destinations reached from Today/More/Tasks
+      if (_navHistory.isEmpty || _navHistory.last != _destination) {
+        _navHistory.add(_destination);
+        if (_navHistory.length > 12) _navHistory.removeAt(0);
+      }
+    }
+    _destination = dest;
     notifyListeners();
+  }
+
+  void selectPrimaryDestination(AppDestination dest) {
+    _navHistory.clear();
+    if (_destination == dest) return;
+    _destination = dest;
+    notifyListeners();
+  }
+
+  bool goBack() {
+    if (_navHistory.isEmpty) return false;
+    _destination = _navHistory.removeLast();
+    notifyListeners();
+    return true;
+  }
+
+  void openTasksScope(TasksHubScope scope, {String? projectId}) {
+    _tasksHubScope = scope;
+    if (scope == TasksHubScope.projects && projectId != null) {
+      _selectedProjectFilter = projectId;
+    } else if (scope != TasksHubScope.projects) {
+      _selectedProjectFilter = null;
+    }
+    if (_destination == AppDestination.tasks) {
+      notifyListeners();
+    } else {
+      setDestination(AppDestination.tasks);
+    }
+  }
+
+  void setTasksHubScope(TasksHubScope scope) {
+    if (_tasksHubScope == scope) return;
+    _tasksHubScope = scope;
+    if (scope != TasksHubScope.projects) {
+      _selectedProjectFilter = null;
+    }
+    notifyListeners();
+  }
+
+  void openProjectWorkspace(String projectId) {
+    _selectedProjectFilter = projectId;
+    _tasksHubScope = TasksHubScope.projects;
+    if (_destination == AppDestination.tasks) {
+      notifyListeners();
+    } else {
+      setDestination(AppDestination.tasks);
+    }
+  }
+
+  void setTab(int index) {
+    if (index < 0 || index >= AppDestination.values.length) return;
+    setDestination(AppDestination.values[index]);
   }
 
   void setProjectFilter(String? project) {
@@ -1238,17 +1389,25 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Adds a task from parsed natural language.
+  /// Sensible Inbox default: unscheduled captures without a date, time, or recurrence
+  /// land cleanly in Inbox (`dueDate == null`) unless `defaultDueDate` is explicitly provided.
   Future<TaskItem> addTaskFromParsed(
     ParsedTaskInput parsed, {
+    DateTime? defaultDueDate,
     List<AttachmentItem> extraAttachments = const [],
     List<JournalVoiceNote> voiceNotes = const [],
     List<SubTaskItem> subtasks = const [],
   }) async {
     final nowUtc = DateTime.now().toUtc();
+    final needsStartDate =
+        parsed.dueTimeMinutes != null || parsed.recurrence != TaskRecurrence.none;
+    final resolvedDueDate =
+        parsed.dueDate ?? defaultDueDate ?? (needsStartDate ? _todayDate : null);
     final task = TaskItem(
       id: _uuid.v4(),
       title: parsed.cleanTitle,
-      dueDate: parsed.dueDate ?? _todayDate,
+      dueDate: resolvedDueDate,
       dueTimeMinutes: parsed.dueTimeMinutes,
       recurrence: parsed.recurrence,
       project: parsed.project,
@@ -1269,6 +1428,51 @@ class AppState extends ChangeNotifier {
     _scheduleAutoSync();
     notifyListeners();
     return task;
+  }
+
+  /// Explicitly reschedules all overdue active tasks to Today (user-triggered action).
+  Future<int> rescheduleOverdueToToday() async {
+    final today = _todayDate;
+    final nowUtc = DateTime.now().toUtc();
+    var moved = 0;
+    for (var i = 0; i < _tasks.length; i++) {
+      final t = _tasks[i];
+      if (!t.isDeleted && !t.isCompleted && t.dueDate != null && t.isBeforeDay(today)) {
+        _tasks[i] = t.copyWith(dueDate: today, updatedAt: nowUtc);
+        moved++;
+      }
+    }
+    if (moved > 0) {
+      await _store.saveTasks(_tasks);
+      SoundService.playCreate();
+      _pushWidgetSnapshot();
+      _rescheduleNotifications();
+      _scheduleAutoSync();
+      notifyListeners();
+    }
+    return moved;
+  }
+
+  /// Advances a recurring task past just this occurrence without marking it completed
+  /// or deleting the series.
+  Future<DateTime?> skipRecurringOccurrence(String taskId) async {
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx == -1) return null;
+    final current = _tasks[idx];
+    if (current.recurrence == TaskRecurrence.none) return null;
+    final nextDate = current.nextRecurringDueDate();
+    if (nextDate == null) return null;
+    _tasks[idx] = current.copyWith(
+      dueDate: nextDate,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    await _store.saveTasks(_tasks);
+    SoundService.playUndo();
+    _pushWidgetSnapshot();
+    _rescheduleNotifications();
+    _scheduleAutoSync();
+    notifyListeners();
+    return nextDate;
   }
 
   Future<void> updateTask(TaskItem updated) async {
@@ -1322,28 +1526,33 @@ class AppState extends ChangeNotifier {
     if (completing && current.recurrence != TaskRecurrence.none) {
       nextDate = current.nextRecurringDueDate();
       if (nextDate != null) {
-        spawnedId = _uuid.v4();
-        _tasks.insert(
-          0,
-          TaskItem(
-            id: spawnedId,
-            title: current.title,
-            notes: current.notes,
-            dueDate: nextDate,
-            dueTimeMinutes: current.dueTimeMinutes,
-            recurrence: current.recurrence,
-            project: current.project,
-            priority: current.priority,
-            subtasks: current.subtasks
-                .map((s) => s.copyWith(isDone: false))
-                .toList(),
-            attachments: current.attachments,
-            voiceNotes: current.voiceNotes,
-            isHighlight: current.isHighlight,
-            createdAt: nowUtc,
-            updatedAt: nowUtc,
-          ),
+        // Deterministic ID prevents duplicate recurring highlights if two devices complete offline
+        final baseId = current.id.replaceFirst(RegExp(r'_rec_\d{4}-\d{2}-\d{2}$'), '');
+        spawnedId = '${baseId}_rec_${dateKey(nextDate)}';
+        final existingNextIdx = _tasks.indexWhere((t) => t.id == spawnedId);
+        final nextTask = TaskItem(
+          id: spawnedId,
+          title: current.title,
+          notes: current.notes,
+          dueDate: nextDate,
+          dueTimeMinutes: current.dueTimeMinutes,
+          recurrence: current.recurrence,
+          project: current.project,
+          priority: current.priority,
+          subtasks: current.subtasks
+              .map((s) => s.copyWith(isDone: false))
+              .toList(),
+          attachments: current.attachments,
+          voiceNotes: current.voiceNotes,
+          isHighlight: current.isHighlight,
+          createdAt: nowUtc,
+          updatedAt: nowUtc,
         );
+        if (existingNextIdx != -1) {
+          _tasks[existingNextIdx] = nextTask;
+        } else {
+          _tasks.insert(0, nextTask);
+        }
       }
     }
 
@@ -1566,7 +1775,7 @@ class AppState extends ChangeNotifier {
     _pausedRemaining = null;
 
     if (switchToFocusTab) {
-      _selectedTab = 3; // Focus tab
+      setDestination(AppDestination.focus);
     }
 
     SoundService.playCreate();

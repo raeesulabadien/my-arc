@@ -14,19 +14,23 @@ import '../widgets/quick_add_sheet.dart';
 import '../widgets/user_avatar.dart';
 import 'calendar_screen.dart';
 import 'focus_screen.dart';
+import 'habits_screen.dart';
 import 'journal_screen.dart';
+import 'more_screen.dart';
 import 'notes_screen.dart';
 import 'onboarding_flow.dart';
 import 'settings_screen.dart';
+import 'tasks_screen.dart';
 import 'today_screen.dart';
 import 'widget_hub_screen.dart';
 
-/// Responsive shell for My Arc v3:
-/// - 5 primary tabs: Tasks (Unified Tasks + Habits), Notes (Keep + Readwise Catcher),
-///   Calendar, Focus, and Auto-Locking Encrypted Journal (+ Settings).
-/// - Global Spotlight Search (Ctrl+F) strictly isolating Encrypted Journal.
-/// - Desktop & Mobile Widget Companion Hub (Ctrl+Shift+M).
-/// - Android Home-Screen Widget deep-link intent router.
+/// Cohesive Cross-Platform Shell for My Arc:
+/// - Phone (< 760px): Bottom bar with Today, Tasks, Calendar, Notes, and More
+///   (More exposes Habits/Deen, Focus, Journal, Widget Hub, Evening Shutdown & Settings
+///   with proper back-navigation via PopScope + AppBar back arrow).
+/// - Desktop (>= 760px): Persistent sidebar exposing Today, Tasks, Calendar, Notes,
+///   Habits & Deen, Focus, Journal, and Projects directly, with Settings secondary.
+/// - Uses IndexedStack to preserve scroll positions and entered filter state across tabs.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -35,13 +39,17 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  // Ordered identically to AppDestination.values
   static const _screens = [
-    TodayScreen(key: ValueKey('tasks')),
-    NotesScreen(key: ValueKey('notes')),
+    TodayScreen(key: ValueKey('today')),
+    TasksScreen(key: ValueKey('tasks')),
     CalendarScreen(key: ValueKey('calendar')),
+    NotesScreen(key: ValueKey('notes')),
+    HabitsScreen(key: ValueKey('habits')),
     FocusScreen(key: ValueKey('focus')),
     JournalScreen(key: ValueKey('journal')),
     SettingsScreen(key: ValueKey('settings')),
+    MoreScreen(key: ValueKey('more')),
   ];
 
   StreamSubscription<Uri?>? _widgetClickSub;
@@ -79,29 +87,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         : uri.host;
     switch (action) {
       case 'quick_task':
-        state.setTab(0);
+        state.setDestination(AppDestination.today);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) showQuickAddSheet(context);
         });
         break;
       case 'quick_note':
-        state.setTab(1);
+        state.setDestination(AppDestination.notes);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) showNoteEditorSheet(context);
         });
         break;
       case 'habits':
-        state.setTab(0);
-        state.triggerQuickAction('open_habits_scope');
+        state.setDestination(AppDestination.habits);
         break;
       case 'calendar':
-        state.setTab(2);
+        state.setDestination(AppDestination.calendar);
         break;
       case 'focus':
-        state.setTab(3);
+        state.setDestination(AppDestination.focus);
         break;
       case 'journal':
-        state.setTab(4);
+        state.setDestination(AppDestination.journal);
         break;
       default:
         break;
@@ -124,7 +131,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else if (lifecycle == AppLifecycleState.paused ||
         lifecycle == AppLifecycleState.hidden ||
         lifecycle == AppLifecycleState.detached) {
-      // Strict privacy: immediately lock Encrypted Journal & wipe RAM plaintext when backgrounded/closed!
       state.onAppBackgrounded();
     }
   }
@@ -144,16 +150,45 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  void _openPrimaryCapture(BuildContext context, AppState state) {
+    if (state.destination == AppDestination.notes) {
+      showNoteEditorSheet(context);
+      return;
+    }
+    showQuickAddSheet(
+      context,
+      startAsEvent: state.destination == AppDestination.calendar,
+      defaultProject: state.destination == AppDestination.tasks &&
+              state.tasksHubScope == TasksHubScope.projects
+          ? state.selectedProjectFilter
+          : null,
+    );
+  }
+
+  bool _isMobileSubDestination(AppDestination d) =>
+      d == AppDestination.habits ||
+      d == AppDestination.focus ||
+      d == AppDestination.journal ||
+      d == AppDestination.settings;
+
+  int _phoneNavIndex(AppDestination d) {
+    return switch (d) {
+      AppDestination.today => 0,
+      AppDestination.tasks => 1,
+      AppDestination.calendar => 2,
+      AppDestination.notes => 3,
+      _ => 4, // More & sub-destinations (Habits, Focus, Journal, Settings)
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
 
-    // 1. First-run Welcome + 3 Motivational Quotes + Interactive App Tour Guide
     if (state.showOnboardingFlow) {
       return const OnboardingOverlay();
     }
 
-    // 2. Cross-Platform Compact Widget Companion Hub (Ctrl+Shift+M)
     if (state.miniWidgetMode) {
       return CallbackShortcuts(
         bindings: {
@@ -172,251 +207,279 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
     final theme = Theme.of(context);
     final isDesktop = MediaQuery.of(context).size.width >= 760;
+    final dest = state.destination;
+    // If window resized to desktop while on Phone's "More" hub, show Today cleanly
+    final effectiveDest =
+        (isDesktop && dest == AppDestination.more) ? AppDestination.today : dest;
+    final showMobileBack = !isDesktop && _isMobileSubDestination(effectiveDest);
+    final showPhoneFab = !isDesktop &&
+        (effectiveDest == AppDestination.today ||
+            effectiveDest == AppDestination.tasks ||
+            effectiveDest == AppDestination.calendar ||
+            effectiveDest == AppDestination.notes);
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            showQuickAddSheet(
-              context,
-              startAsEvent: state.selectedTab == 2,
-              startAsNote: state.selectedTab == 1,
-            ),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-            _openSearch(context, state),
-        const SingleActivator(
-          LogicalKeyboardKey.keyM,
-          control: true,
-          shift: true,
-        ): state.toggleMiniWidgetMode,
-        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
-            state.setTab(0),
-        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
-            state.setTab(1),
-        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
-            state.setTab(2),
-        const SingleActivator(LogicalKeyboardKey.digit4, control: true): () =>
-            state.setTab(3),
-        const SingleActivator(LogicalKeyboardKey.digit5, control: true): () =>
-            state.setTab(4),
-        const SingleActivator(LogicalKeyboardKey.digit6, control: true): () =>
-            state.setTab(5),
+    return PopScope(
+      canPop: isDesktop || !showMobileBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && showMobileBack) {
+          if (!state.goBack()) {
+            state.selectPrimaryDestination(AppDestination.more);
+          }
+        }
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          appBar: isDesktop
-              ? null
-              : AppBar(
-                  title: const Row(
-                    children: [
-                      MyArcLogo(size: 30),
-                      SizedBox(width: 10),
-                      Text(
-                        'My Arc',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 18.5,
-                          letterSpacing: -0.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    if (state.isFocusRunning)
-                      ValueListenableBuilder<int>(
-                        valueListenable: state.focusTick,
-                        builder: (ctx, tick, child) => TextButton.icon(
-                          onPressed: () => state.setTab(3),
-                          icon: const Icon(Icons.timer_rounded,
-                              size: 16, color: ArcColors.amber),
-                          label: Text(
-                            '${state.focusRemaining.inMinutes}:${(state.focusRemaining.inSeconds % 60).toString().padLeft(2, '0')}',
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+              _openPrimaryCapture(context, state),
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+              _openSearch(context, state),
+          const SingleActivator(
+            LogicalKeyboardKey.keyM,
+            control: true,
+            shift: true,
+          ): state.toggleMiniWidgetMode,
+          const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.today),
+          const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.tasks),
+          const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.calendar),
+          const SingleActivator(LogicalKeyboardKey.digit4, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.notes),
+          const SingleActivator(LogicalKeyboardKey.digit5, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.habits),
+          const SingleActivator(LogicalKeyboardKey.digit6, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.focus),
+          const SingleActivator(LogicalKeyboardKey.digit7, control: true): () =>
+              state.selectPrimaryDestination(AppDestination.journal),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            appBar: isDesktop
+                ? null
+                : AppBar(
+                    leading: showMobileBack
+                        ? IconButton(
+                            onPressed: () {
+                              if (!state.goBack()) {
+                                state.selectPrimaryDestination(
+                                    AppDestination.more);
+                              }
+                            },
+                            tooltip: 'Back',
+                            icon: const Icon(Icons.arrow_back_rounded),
+                          )
+                        : null,
+                    title: showMobileBack
+                        ? Text(
+                            switch (effectiveDest) {
+                              AppDestination.habits => 'Habits & Deen',
+                              AppDestination.focus => 'Focus',
+                              AppDestination.journal => 'Journal',
+                              AppDestination.settings => 'Settings',
+                              _ => 'My Arc',
+                            },
                             style: const TextStyle(
-                              color: ArcColors.amber,
                               fontWeight: FontWeight.w700,
-                              fontSize: 14,
+                              fontSize: 18,
+                            ),
+                          )
+                        : const Row(
+                            children: [
+                              MyArcLogo(size: 28),
+                              SizedBox(width: 9),
+                              Text(
+                                'My Arc',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 18,
+                                  letterSpacing: -0.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                    actions: [
+                      if (state.isFocusRunning &&
+                          effectiveDest != AppDestination.focus)
+                        ValueListenableBuilder<int>(
+                          valueListenable: state.focusTick,
+                          builder: (ctx, tick, child) => TextButton.icon(
+                            onPressed: () =>
+                                state.setDestination(AppDestination.focus),
+                            icon: const Icon(Icons.timer_rounded,
+                                size: 15, color: ArcColors.amber),
+                            label: Text(
+                              '${state.focusRemaining.inMinutes}:${(state.focusRemaining.inSeconds % 60).toString().padLeft(2, '0')}',
+                              style: const TextStyle(
+                                color: ArcColors.amber,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
                             ),
                           ),
                         ),
+                      IconButton(
+                        onPressed: () => _openSearch(context, state),
+                        tooltip: 'Search (Ctrl+F)',
+                        icon: const Icon(Icons.search_rounded, size: 22),
                       ),
-                    IconButton(
-                      onPressed: () => _openSearch(context, state),
-                      tooltip: 'Search (Ctrl+F)',
-                      icon: const Icon(Icons.search_rounded, size: 21),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    IconButton(
-                      onPressed: state.toggleMiniWidgetMode,
-                      tooltip: 'Widget Hub',
-                      icon: const Icon(Icons.widgets_outlined, size: 20),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    const SizedBox(width: 4),
-                    Padding(
-                      padding: const EdgeInsets.only(right: 14),
-                      child: GestureDetector(
-                        onTap: () => state.setTab(5),
-                        child: UserAvatar(
-                          name: state.userName,
-                          photoUrl: state.userPhotoUrl,
-                          size: 34,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-          body: isDesktop
-              ? Row(
-                  children: [
-                    _DesktopSidebar(
-                      state: state,
-                      onOpenSearch: () => _openSearch(context, state),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(
-                      child: _TabTransition(
-                        duration:
-                            state.animDuration(const Duration(milliseconds: 180)),
-                        child: _screens[state.selectedTab],
-                      ),
-                    ),
-                  ],
-                )
-              : SafeArea(
-                  top: false,
-                  child: _TabTransition(
-                    duration: state.animDuration(const Duration(milliseconds: 180)),
-                    child: _screens[state.selectedTab],
-                  ),
-                ),
-          floatingActionButton: (isDesktop || state.selectedTab == 5)
-              ? null
-              : SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: FloatingActionButton(
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      showQuickAddSheet(
-                        context,
-                        startAsEvent: state.selectedTab == 2,
-                        startAsNote: state.selectedTab == 1,
-                      );
-                    },
-                    tooltip: 'Quick Add (Ctrl+K)',
-                    backgroundColor: ArcColors.brandAzure,
-                    foregroundColor: Colors.white,
-                    elevation: 4,
-                    shape: const CircleBorder(),
-                    child: const Icon(Icons.add_rounded, size: 28),
-                  ),
-                ),
-          bottomNavigationBar: isDesktop
-              ? null
-              : Container(
-                  decoration: BoxDecoration(
-                    border:
-                        Border(top: BorderSide(color: theme.colorScheme.outline)),
-                  ),
-                  child: NavigationBar(
-                    selectedIndex: state.selectedTab.clamp(0, 4),
-                    onDestinationSelected: (i) {
-                      HapticFeedback.selectionClick();
-                      state.setTab(i);
-                    },
-                    destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.task_alt_outlined, size: 23),
-                        selectedIcon: Icon(Icons.task_alt_rounded,
-                            size: 23, color: ArcColors.amber),
-                        label: 'Tasks',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.sticky_note_2_outlined, size: 23),
-                        selectedIcon: Icon(Icons.sticky_note_2_rounded,
-                            size: 23, color: ArcColors.emerald),
-                        label: 'Notes',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.calendar_month_outlined, size: 23),
-                        selectedIcon: Icon(Icons.calendar_month_rounded,
-                            size: 23, color: ArcColors.sky),
-                        label: 'Calendar',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.timer_outlined, size: 23),
-                        selectedIcon: Icon(Icons.timer_rounded,
-                            size: 23, color: ArcColors.amber),
-                        label: 'Focus',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.lock_outline_rounded, size: 23),
-                        selectedIcon: Icon(Icons.lock_rounded,
-                            size: 23, color: ArcColors.violet),
-                        label: 'Journal',
-                      ),
+                      const SizedBox(width: 4),
                     ],
                   ),
-                ),
+            body: isDesktop
+                ? Row(
+                    children: [
+                      _DesktopSidebar(
+                        state: state,
+                        effectiveDest: effectiveDest,
+                        onOpenSearch: () => _openSearch(context, state),
+                        onQuickAdd: () => _openPrimaryCapture(context, state),
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(
+                        child: IndexedStack(
+                          index: effectiveDest.index,
+                          children: _screens,
+                        ),
+                      ),
+                    ],
+                  )
+                : SafeArea(
+                    top: false,
+                    child: IndexedStack(
+                      index: effectiveDest.index,
+                      children: _screens,
+                    ),
+                  ),
+            floatingActionButton: showPhoneFab
+                ? SizedBox(
+                    width: 56,
+                    height: 56,
+                    child: FloatingActionButton(
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _openPrimaryCapture(context, state);
+                      },
+                      tooltip: effectiveDest == AppDestination.notes
+                          ? 'New Note'
+                          : 'Quick Add (Ctrl+K)',
+                      backgroundColor: ArcColors.brandAzure,
+                      foregroundColor: Colors.white,
+                      elevation: 3,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Icon(Icons.add_rounded, size: 28),
+                    ),
+                  )
+                : null,
+            bottomNavigationBar: isDesktop
+                ? null
+                : Container(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(color: theme.colorScheme.outline),
+                      ),
+                    ),
+                    child: NavigationBar(
+                      selectedIndex: _phoneNavIndex(effectiveDest),
+                      onDestinationSelected: (i) {
+                        HapticFeedback.selectionClick();
+                        const phoneTargets = [
+                          AppDestination.today,
+                          AppDestination.tasks,
+                          AppDestination.calendar,
+                          AppDestination.notes,
+                          AppDestination.more,
+                        ];
+                        state.selectPrimaryDestination(phoneTargets[i]);
+                      },
+                      destinations: const [
+                        NavigationDestination(
+                          icon: Icon(Icons.today_outlined, size: 22),
+                          selectedIcon: Icon(Icons.today_rounded,
+                              size: 22, color: ArcColors.brandSky),
+                          label: 'Today',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.inbox_outlined, size: 22),
+                          selectedIcon: Icon(Icons.inbox_rounded,
+                              size: 22, color: ArcColors.brandSky),
+                          label: 'Tasks',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.calendar_month_outlined, size: 22),
+                          selectedIcon: Icon(Icons.calendar_month_rounded,
+                              size: 22, color: ArcColors.brandSky),
+                          label: 'Calendar',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.sticky_note_2_outlined, size: 22),
+                          selectedIcon: Icon(Icons.sticky_note_2_rounded,
+                              size: 22, color: ArcColors.brandSky),
+                          label: 'Notes',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.grid_view_outlined, size: 22),
+                          selectedIcon: Icon(Icons.grid_view_rounded,
+                              size: 22, color: ArcColors.brandSky),
+                          label: 'More',
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _TabTransition extends StatelessWidget {
-  final Duration duration;
-  final Widget child;
-
-  const _TabTransition({required this.duration, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: duration,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (widget, anim) => FadeTransition(
-        opacity: anim,
-        child: widget,
-      ),
-      child: child,
-    );
-  }
-}
-
 class _DesktopSidebar extends StatelessWidget {
   final AppState state;
+  final AppDestination effectiveDest;
   final VoidCallback onOpenSearch;
+  final VoidCallback onQuickAdd;
 
   const _DesktopSidebar({
     required this.state,
+    required this.effectiveDest,
     required this.onOpenSearch,
+    required this.onQuickAdd,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final inboxCount = state.inboxTasks.length;
+    final notesCount = state.allActiveNotesUnfiltered.length;
+    final selectedProj = effectiveDest == AppDestination.tasks &&
+            state.tasksHubScope == TasksHubScope.projects
+        ? state.selectedProjectFilter
+        : null;
+
     return Container(
-      width: 236,
+      width: 248,
       color: theme.colorScheme.surface,
-      padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Brand Header
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Row(
               children: [
-                const MyArcLogo(size: 32),
-                const SizedBox(width: 11),
+                const MyArcLogo(size: 30),
+                const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
                     'My Arc',
                     style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 17.5,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: -0.45,
+                      letterSpacing: -0.4,
                     ),
                   ),
                 ),
@@ -431,58 +494,57 @@ class _DesktopSidebar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
+
+          // Primary Capture + Search
           SizedBox(
             width: double.infinity,
             child: Tooltip(
               message: 'Quick Add (Ctrl+K)',
-              child: OutlinedButton(
-                onPressed: () => showQuickAddSheet(
-                  context,
-                  startAsEvent: state.selectedTab == 2,
-                  startAsNote: state.selectedTab == 1,
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.colorScheme.onSurface,
-                  side: BorderSide(color: theme.colorScheme.outline),
+              child: FilledButton(
+                onPressed: onQuickAdd,
+                style: FilledButton.styleFrom(
+                  backgroundColor: ArcColors.brandAzure,
+                  foregroundColor: Colors.white,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(11)),
                 ),
-                child: Row(
+                child: const Row(
                   children: [
-                    const Icon(Icons.add_rounded, size: 17),
-                    const SizedBox(width: 7),
-                    const Expanded(
+                    Icon(Icons.add_rounded, size: 18),
+                    SizedBox(width: 7),
+                    Expanded(
                       child: Text(
                         'Quick Add',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5),
+                        style: TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w700),
                       ),
                     ),
                     Text('Ctrl+K',
-                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 11)),
+                        style: TextStyle(fontSize: 11, color: Colors.white70)),
                   ],
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 7),
           SizedBox(
             width: double.infinity,
             child: Tooltip(
               message: 'Search Everywhere (Ctrl+F)',
               child: InkWell(
                 onTap: onOpenSearch,
-                borderRadius: BorderRadius.circular(11),
+                borderRadius: BorderRadius.circular(10),
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 8.5),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.04),
-                    borderRadius: BorderRadius.circular(11),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.045),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
                     children: [
@@ -499,80 +561,226 @@ class _DesktopSidebar extends StatelessWidget {
                         ),
                       ),
                       Text('Ctrl+F',
-                          style:
-                              theme.textTheme.bodySmall?.copyWith(fontSize: 11)),
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(fontSize: 11)),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          _SidebarItem(
-            icon: Icons.task_alt_rounded,
-            label: 'Tasks',
-            accent: ArcColors.amber,
-            selected: state.selectedTab == 0,
-            onTap: () => state.setTab(0),
-          ),
-          _SidebarItem(
-            icon: Icons.sticky_note_2_rounded,
-            label: 'Notes',
-            accent: ArcColors.emerald,
-            selected: state.selectedTab == 1,
-            badge: state.activeNotes.isNotEmpty ? '${state.activeNotes.length}' : null,
-            badgeColor: ArcColors.emerald,
-            onTap: () => state.setTab(1),
-          ),
-          _SidebarItem(
-            icon: Icons.calendar_month_rounded,
-            label: 'Calendar',
-            accent: ArcColors.sky,
-            selected: state.selectedTab == 2,
-            onTap: () => state.setTab(2),
-          ),
-          ValueListenableBuilder<int>(
-            valueListenable: state.focusTick,
-            builder: (ctx, tick, child) => _SidebarItem(
-              icon: Icons.timer_rounded,
-              label: 'Focus',
-              accent: ArcColors.amber,
-              selected: state.selectedTab == 3,
-              badge: state.isFocusRunning
-                  ? '${state.focusRemaining.inMinutes}:${(state.focusRemaining.inSeconds % 60).toString().padLeft(2, '0')}'
-                  : null,
-              onTap: () => state.setTab(3),
+          const SizedBox(height: 10),
+
+          // Scrollable Navigation Areas + Projects
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SidebarItem(
+                    icon: Icons.today_rounded,
+                    label: 'Today',
+                    accent: ArcColors.brandSky,
+                    selected: effectiveDest == AppDestination.today,
+                    badge: state.overdueTasks.isNotEmpty
+                        ? '${state.overdueTasks.length}'
+                        : null,
+                    badgeColor: ArcColors.coral,
+                    onTap: () =>
+                        state.selectPrimaryDestination(AppDestination.today),
+                  ),
+                  _SidebarItem(
+                    icon: Icons.inbox_rounded,
+                    label: 'Tasks',
+                    accent: ArcColors.brandSky,
+                    selected: effectiveDest == AppDestination.tasks &&
+                        selectedProj == null,
+                    badge: inboxCount > 0 ? '$inboxCount' : null,
+                    badgeColor: ArcColors.brandSky,
+                    onTap: () {
+                      if (state.tasksHubScope == TasksHubScope.projects &&
+                          state.selectedProjectFilter != null) {
+                        state.openTasksScope(TasksHubScope.inbox);
+                      } else {
+                        state.selectPrimaryDestination(AppDestination.tasks);
+                      }
+                    },
+                  ),
+                  _SidebarItem(
+                    icon: Icons.calendar_month_rounded,
+                    label: 'Calendar',
+                    accent: ArcColors.brandSky,
+                    selected: effectiveDest == AppDestination.calendar,
+                    onTap: () =>
+                        state.selectPrimaryDestination(AppDestination.calendar),
+                  ),
+                  _SidebarItem(
+                    icon: Icons.sticky_note_2_rounded,
+                    label: 'Notes',
+                    accent: ArcColors.emerald,
+                    selected: effectiveDest == AppDestination.notes,
+                    badge: notesCount > 0 ? '$notesCount' : null,
+                    badgeColor: ArcColors.emerald,
+                    onTap: () =>
+                        state.selectPrimaryDestination(AppDestination.notes),
+                  ),
+
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+                    child: Text('RHYTHM & REFLECTION',
+                        style: theme.textTheme.labelMedium
+                            ?.copyWith(fontSize: 10.5)),
+                  ),
+                  _SidebarItem(
+                    icon: Icons.auto_graph_rounded,
+                    label: 'Habits & Deen',
+                    accent: ArcColors.emerald,
+                    selected: effectiveDest == AppDestination.habits,
+                    onTap: () =>
+                        state.selectPrimaryDestination(AppDestination.habits),
+                  ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: state.focusTick,
+                    builder: (ctx, tick, child) => _SidebarItem(
+                      icon: Icons.timer_rounded,
+                      label: 'Focus',
+                      accent: ArcColors.amber,
+                      selected: effectiveDest == AppDestination.focus,
+                      badge: state.isFocusRunning
+                          ? '${state.focusRemaining.inMinutes}:${(state.focusRemaining.inSeconds % 60).toString().padLeft(2, '0')}'
+                          : null,
+                      badgeColor: ArcColors.amber,
+                      onTap: () =>
+                          state.selectPrimaryDestination(AppDestination.focus),
+                    ),
+                  ),
+                  _SidebarItem(
+                    icon: Icons.lock_outline_rounded,
+                    label: 'Journal',
+                    accent: ArcColors.violet,
+                    selected: effectiveDest == AppDestination.journal,
+                    onTap: () =>
+                        state.selectPrimaryDestination(AppDestination.journal),
+                  ),
+
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 6, 3),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text('PROJECTS',
+                              style: theme.textTheme.labelMedium
+                                  ?.copyWith(fontSize: 10.5)),
+                        ),
+                        InkWell(
+                          onTap: () =>
+                              state.openTasksScope(TasksHubScope.projects),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Text(
+                              'All',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 11,
+                                color: ArcColors.brandSky,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ...state.projects.map((proj) {
+                    final openCount = state.activeTasks
+                        .where((t) =>
+                            !t.isCompleted &&
+                            t.project.toLowerCase() == proj.id.toLowerCase())
+                        .length;
+                    final isSel = selectedProj == proj.id;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 1),
+                      child: InkWell(
+                        onTap: () => state.openProjectWorkspace(proj.id),
+                        borderRadius: BorderRadius.circular(9),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5.5),
+                          decoration: BoxDecoration(
+                            color: isSel
+                                ? proj.color.withValues(alpha: 0.14)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: proj.color,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Text(
+                                  proj.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: isSel
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isSel
+                                        ? theme.colorScheme.onSurface
+                                        : theme.textTheme.bodySmall?.color,
+                                  ),
+                                ),
+                              ),
+                              if (openCount > 0)
+                                Text(
+                                  '$openCount',
+                                  style: theme.textTheme.bodySmall
+                                      ?.copyWith(fontSize: 11.5),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
             ),
           ),
-          _SidebarItem(
-            icon: Icons.lock_outline_rounded,
-            label: 'Journal',
-            accent: ArcColors.violet,
-            selected: state.selectedTab == 4,
-            onTap: () => state.setTab(4),
-          ),
-          const Spacer(),
+
+          const Divider(height: 12),
+          // Secondary Settings & Profile Footer
           _SidebarItem(
             icon: Icons.settings_outlined,
             label: 'Settings',
             accent: theme.colorScheme.onSurface,
-            selected: state.selectedTab == 5,
-            onTap: () => state.setTab(5),
+            selected: effectiveDest == AppDestination.settings,
+            onTap: () =>
+                state.selectPrimaryDestination(AppDestination.settings),
           ),
-          const SizedBox(height: 10),
-          const Divider(),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           InkWell(
-            onTap: () => state.setTab(5),
-            borderRadius: BorderRadius.circular(11),
+            onTap: () =>
+                state.selectPrimaryDestination(AppDestination.settings),
+            borderRadius: BorderRadius.circular(10),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               child: Row(
                 children: [
                   UserAvatar(
                     name: state.userName,
                     photoUrl: state.userPhotoUrl,
-                    size: 32,
+                    size: 30,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -587,13 +795,17 @@ class _DesktopSidebar extends StatelessWidget {
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                         Text(
-                          state.userEmail.isNotEmpty
-                              ? state.userEmail
-                              : 'Local Profile',
+                          state.hasSyncIssue
+                              ? 'Sync needs attention'
+                              : (state.userEmail.isNotEmpty
+                                  ? state.userEmail
+                                  : 'Local Profile'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style:
-                              theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 11,
+                            color: state.hasSyncIssue ? ArcColors.amber : null,
+                          ),
                         ),
                       ],
                     ),
@@ -602,9 +814,13 @@ class _DesktopSidebar extends StatelessWidget {
                     Icon(
                       state.isSyncing
                           ? Icons.sync_rounded
-                          : Icons.cloud_done_rounded,
+                          : (state.hasSyncIssue
+                              ? Icons.sync_problem_rounded
+                              : Icons.cloud_done_rounded),
                       size: 16,
-                      color: ArcColors.emerald,
+                      color: state.hasSyncIssue
+                          ? ArcColors.amber
+                          : ArcColors.emerald,
                     ),
                 ],
               ),
@@ -638,15 +854,15 @@ class _SidebarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bColor = badgeColor ?? ArcColors.amber;
+    final bColor = badgeColor ?? ArcColors.brandSky;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 2),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+          duration: const Duration(milliseconds: 130),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: selected
                 ? ArcColors.brandSky.withValues(
@@ -658,15 +874,17 @@ class _SidebarItem extends StatelessWidget {
             children: [
               Icon(
                 icon,
-                size: 19,
+                size: 18.5,
                 color: selected ? accent : theme.textTheme.bodySmall?.color,
               ),
               const SizedBox(width: 11),
               Expanded(
                 child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 14,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     color: selected
                         ? theme.colorScheme.onSurface
@@ -677,15 +895,15 @@ class _SidebarItem extends StatelessWidget {
               if (badge != null)
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                    color: bColor.withValues(alpha: 0.16),
+                    color: bColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(7),
                   ),
                   child: Text(
                     badge!,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: bColor,
                     ),
